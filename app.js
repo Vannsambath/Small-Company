@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.22.0';
-const APP_UPDATED_AT = '2026-12-27 22:55';
+const APP_VERSION = 'v1.23.0';
+const APP_UPDATED_AT = '2026-12-27 23:02';
 
 const DEFAULT_SHEET_URL = 'https://script.google.com/macros/s/AKfycbyO6q3Fdm6kZ3ot23udem_y5jMmKvm_2-58eynnyyVHHmCSckmgQqLufpdeKVZD7fV6/exec';
 
@@ -1889,7 +1889,7 @@ function renderChat() {
                 <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5.3-3a5.3 5.3 0 0 1-10.6 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-1.7z"/></svg>
               </button>
             </div>
-            <input type="file" id="chat-camera-input" accept="image/*,video/*" capture="environment" class="hidden" onchange="handleChatMediaSelect(event)" />
+            <input type="file" id="chat-camera-input" accept="image/*" capture="environment" class="hidden" onchange="handleChatMediaSelect(event)" />
             <input type="file" id="chat-media-input" accept="image/*,video/*" class="hidden" onchange="handleChatMediaSelect(event)" />
             <input type="file" id="chat-file-input" class="hidden" onchange="handleChatFileSelect(event)" />
             <button type="button" id="chat-tools-expand-btn" class="chat-icon-blue hidden" onclick="expandChatTools()" title="Show Tools" style="font-weight:800;font-size:18px;">&gt;</button>
@@ -2019,9 +2019,12 @@ function handleChatFileSelect(e) {
   const file = e.target.files && e.target.files[0];
   if (!file) return;
   e.target.value = '';
+  const sizeLabel = file.size >= 1024 * 1024
+    ? (file.size / (1024 * 1024)).toFixed(1) + ' MB'
+    : Math.max(1, Math.round(file.size / 1024)) + ' KB';
   const reader = new FileReader();
   reader.onload = () => {
-    sendMediaMessage('file', reader.result, '', file.name, file.type || 'application/octet-stream');
+    sendMediaMessage('file', reader.result, sizeLabel, file.name, file.type || 'application/octet-stream');
   };
   reader.readAsDataURL(file);
 }
@@ -2229,10 +2232,11 @@ function renderChatMessageBody(m) {
       }
       if (media.type === 'file') {
         const fileLink = media.previewUrl || src;
+        const sizeBadge = media.fileSize ? `<span style="font-size:11px;opacity:0.75;margin-left:4px;">(${escapeHtml(media.fileSize)})</span>` : '';
         return `<a href="${escapeHtml(fileLink)}" target="_blank" rel="noopener" style="display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:10px;background:rgba(15,23,42,0.12);color:inherit;text-decoration:none;margin-top:4px;">
           <span style="font-size:20px;">📎</span>
-          <span style="min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;">${escapeHtml(media.fileName || 'Attached File')}</span>
-          <span style="font-size:12px;opacity:0.85;">Open ↗</span>
+          <span style="min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;">${escapeHtml(media.fileName || 'Attached File')}${sizeBadge}</span>
+          <span style="font-size:12px;opacity:0.85;flex-shrink:0;">Open ↗</span>
         </a>`;
       }
       if (media.type === 'location') {
@@ -2747,7 +2751,8 @@ async function sendMediaMessage(type, dataUrl, caption = '', fileName = '', mime
         url: finalUrl,
         previewUrl: up.previewUrl,
         fileName,
-        caption
+        fileSize: type === 'file' ? caption : '',
+        caption: type === 'file' ? '' : caption
       };
     } catch (err) {
       state.chatUpload = null;
