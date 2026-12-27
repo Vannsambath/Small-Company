@@ -5,6 +5,9 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
+const APP_VERSION = 'v1.18.0';
+const APP_UPDATED_AT = '2026-12-27 22:38';
+
 const DEFAULT_SHEET_URL = 'https://script.google.com/macros/s/AKfycbyO6q3Fdm6kZ3ot23udem_y5jMmKvm_2-58eynnyyVHHmCSckmgQqLufpdeKVZD7fV6/exec';
 
 const STORAGE_KEYS = {
@@ -4044,7 +4047,7 @@ function setSettingsTab(tab) {
 function renderSettings() {
   const isAdmin = state.user.role === 'Admin';
   let activeTab = state.settingsTab || (isAdmin ? 'users' : 'profile');
-  if (!isAdmin && activeTab !== 'profile' && activeTab !== 'permissions') activeTab = 'profile';
+  if (!isAdmin && activeTab !== 'profile' && activeTab !== 'permissions' && activeTab !== 'about') activeTab = 'profile';
   const q = (state.userSearch || '').toLowerCase();
   const filteredUsers = state.users.filter(u =>
     !q ||
@@ -4278,6 +4281,56 @@ function renderSettings() {
         </form>
       </div>
     `;
+  } else if (activeTab === 'about') {
+    contentHtml = `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-title">About Small Company Workspace</div>
+            <div class="muted">App information, version tracking &amp; updates</div>
+          </div>
+          <span class="badge badge-blue" style="font-size:13px;padding:4px 10px;font-weight:700;">${APP_VERSION}</span>
+        </div>
+
+        <div class="card" style="background:var(--surface-alt);padding:14px;margin-bottom:12px;">
+          <div class="flex-between" style="padding:6px 0;border-bottom:1px solid var(--border);">
+            <span class="muted">Application</span>
+            <strong>Small Company — Operations &amp; Chat</strong>
+          </div>
+          <div class="flex-between" style="padding:6px 0;border-bottom:1px solid var(--border);">
+            <span class="muted">Current Version</span>
+            <strong style="color:var(--primary);">${APP_VERSION}</strong>
+          </div>
+          <div class="flex-between" style="padding:6px 0;border-bottom:1px solid var(--border);">
+            <span class="muted">Last Updated</span>
+            <strong>${APP_UPDATED_AT}</strong>
+          </div>
+          <div class="flex-between" style="padding:6px 0;border-bottom:1px solid var(--border);">
+            <span class="muted">Backend Status</span>
+            <span class="badge ${state.sheetUrl ? 'badge-green' : 'badge-yellow'}">${state.sheetUrl ? '✓ Connected (Google Sheets & Drive)' : 'Local Demo Mode'}</span>
+          </div>
+          <div class="flex-between" style="padding:6px 0;">
+            <span class="muted">Your Role / Device</span>
+            <strong>${escapeHtml(state.user.role)} • ${escapeHtml(getDeviceLabel())}</strong>
+          </div>
+        </div>
+
+        <div class="card" style="background:var(--surface-alt);padding:14px;margin-bottom:14px;">
+          <strong style="display:block;margin-bottom:6px;">What's New in ${APP_VERSION}</strong>
+          <ul style="padding-left:18px;margin:0;font-size:13px;color:var(--text);display:flex;flex-direction:column;gap:4px;">
+            <li>Added <strong>About &amp; Version</strong> tab in Settings for easy update tracking</li>
+            <li>Preserved mobile keyboard &amp; draft text during 10s background chat sync</li>
+            <li>Fixed deleted message flicker &amp; upgraded Confirm Delete popup</li>
+            <li>Added Chat Forward, Multi-Select, 24h Delete permission, Seen status, Unread count &amp; Online blue dot</li>
+            <li>Added Mini Google Map preview in Attendance &amp; Attendance Settings</li>
+          </ul>
+        </div>
+
+        <button type="button" class="btn btn-primary btn-sm" onclick="window.location.href = window.location.pathname + '?v=' + Date.now()">
+          ↻ Reload Latest Version
+        </button>
+      </div>
+    `;
   } else if (activeTab === 'sheet' && isAdmin) {
     const isConnected = Boolean(state.sheetUrl);
     const cd = state.disconnectCountdown || 0;
@@ -4350,6 +4403,9 @@ function renderSettings() {
           <span>📁</span><span>Google Drive</span>
         </button>
         ` : ''}
+        <button type="button" class="settings-menu-btn ${activeTab === 'about' ? 'active' : ''}" onclick="setSettingsTab('about')">
+          <span>ℹ️</span><span>About (${APP_VERSION})</span>
+        </button>
       </div>
       <div>
         ${contentHtml}
