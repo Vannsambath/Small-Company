@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.20.0';
-const APP_UPDATED_AT = '2026-12-27 22:45';
+const APP_VERSION = 'v1.21.0';
+const APP_UPDATED_AT = '2026-12-27 22:48';
 
 const DEFAULT_SHEET_URL = 'https://script.google.com/macros/s/AKfycbyO6q3Fdm6kZ3ot23udem_y5jMmKvm_2-58eynnyyVHHmCSckmgQqLufpdeKVZD7fV6/exec';
 
@@ -1345,7 +1345,8 @@ function renderCurrentPage() {
       const prevScrollTop = prevBox ? prevBox.scrollTop : null;
       const wasNearBottom = prevBox ? (prevBox.scrollHeight - prevBox.scrollTop - prevBox.clientHeight) < 80 : true;
       const sameRoom = state._lastRenderedRoomId === state.activeRoomId;
-      const canPatchInPlace = Boolean(prevBox && prevInput && sameRoom && !state.chatSelectMode && !state._lastSelectMode);
+      const sameMobileState = Boolean(state._lastMobileChatOpen) === Boolean(state.mobileChatOpen);
+      const canPatchInPlace = Boolean(prevBox && prevInput && sameRoom && sameMobileState && !state.chatSelectMode && !state._lastSelectMode);
       const freshHtml = renderChat();
 
       if (canPatchInPlace) {
@@ -1364,6 +1365,7 @@ function renderCurrentPage() {
       }
 
       state._lastRenderedRoomId = state.activeRoomId;
+      state._lastMobileChatOpen = Boolean(state.mobileChatOpen);
       state._lastSelectMode = Boolean(state.chatSelectMode);
       if ((state._forceScrollBottom || !sameRoom || wasNearBottom) && !state.chatSelectMode) {
         state._forceScrollBottom = false;
