@@ -1969,7 +1969,7 @@ function isUserOnline(u) {
 
 function renderOnlineDot(u) {
   if (!isUserOnline(u)) return '';
-  return `<span title="Online" style="display:inline-block;width:9px;height:9px;border-radius:50%;background:#2563eb;box-shadow:0 0 0 2px #dbeafe;flex-shrink:0;"></span>`;
+  return `<span title="Online" style="display:inline-block;width:13px;height:13px;border-radius:50%;background:#2563eb;border:2px solid #ffffff;box-shadow:0 0 0 2px #93c5fd;flex-shrink:0;"></span>`;
 }
 
 function renderMessageSeenStatus(m, room) {
