@@ -311,6 +311,37 @@ tr:hover td { background: #fafbfd; }
 .msg-meta { font-size: 11px; margin-bottom: 3px; opacity: 0.8; display: flex; gap: 8px; }
 .chat-input-bar { padding: 12px; border-top: 1px solid var(--border); display: flex; align-items: center; gap: 8px; background: var(--surface); flex-shrink: 0; }
 .chat-input-bar input { flex: 1; min-width: 0; padding: 9px 12px; border: 1px solid var(--border); border-radius: 20px; outline: none; }
+.voice-record-bar { display: flex; align-items: center; gap: 10px; width: 100%; }
+.voice-trash-btn, .voice-send-btn {
+  width: 38px; height: 38px; border: none; background: transparent; color: #2563eb;
+  cursor: pointer; display: flex; align-items: center; justify-content: center;
+  border-radius: 50%; flex-shrink: 0; transition: background 0.14s ease, transform 0.12s ease;
+}
+.voice-trash-btn:hover, .voice-send-btn:hover { background: #eff6ff; }
+.voice-trash-btn:active, .voice-send-btn:active { transform: scale(0.92); }
+.voice-pill {
+  flex: 1; min-width: 0; height: 42px; background: #2563eb; border-radius: 999px;
+  padding: 0 14px 0 6px; display: flex; align-items: center; gap: 10px; color: #fff;
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.25);
+}
+.voice-pause-btn {
+  width: 30px; height: 30px; border-radius: 50%; border: none; background: #ffffff;
+  color: #2563eb; display: flex; align-items: center; justify-content: center;
+  flex-shrink: 0; cursor: pointer;
+}
+.voice-dots {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 5px; overflow: hidden;
+}
+.voice-dot {
+  width: 5px; height: 5px; border-radius: 50%; background: rgba(255, 255, 255, 0.9);
+  flex-shrink: 0; animation: voiceDotPulse 1s ease-in-out infinite;
+}
+.voice-pill.paused .voice-dot { animation-play-state: paused; opacity: 0.55; }
+.voice-timer { font-size: 13.5px; font-weight: 600; font-variant-numeric: tabular-nums; color: #fff; flex-shrink: 0; }
+@keyframes voiceDotPulse {
+  0%, 100% { transform: scale(0.75); opacity: 0.6; }
+  50% { transform: scale(1.2); opacity: 1; }
+}
 
 /* Sale Order 6-Stage Stepper */
 .stepper { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin: 10px 0; }

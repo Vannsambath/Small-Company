@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.19.0';
-const APP_UPDATED_AT = '2026-12-27 22:41';
+const APP_VERSION = 'v1.20.0';
+const APP_UPDATED_AT = '2026-12-27 22:45';
 
 const DEFAULT_SHEET_URL = 'https://script.google.com/macros/s/AKfycbyO6q3Fdm6kZ3ot23udem_y5jMmKvm_2-58eynnyyVHHmCSckmgQqLufpdeKVZD7fV6/exec';
 
@@ -1870,23 +1870,42 @@ function renderChat() {
           `;
         })() : `
         <form class="chat-input-bar" onsubmit="handleSendMessage(event)">
-          <div id="chat-tools-group" class="flex" style="gap:6px;">
-            <button type="button" class="chat-tool-btn" onclick="toggleEmojiPicker()" title="Emotions / Emoji">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>
-            </button>
-            <button type="button" class="chat-tool-btn" onclick="document.getElementById('chat-media-input').click()" title="Send Image or Video">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-5-5L5 20"/></svg>
-            </button>
-            <button type="button" id="chat-voice-btn" class="chat-tool-btn" onclick="toggleVoiceRecording()" title="Send Voice Message">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><line x1="12" y1="18" x2="12" y2="21"/><line x1="9" y1="21" x2="15" y2="21"/></svg>
+          <div id="chat-normal-input-wrap" class="flex" style="gap:8px;width:100%;align-items:center;">
+            <div id="chat-tools-group" class="flex" style="gap:6px;">
+              <button type="button" class="chat-tool-btn" onclick="toggleEmojiPicker()" title="Emotions / Emoji">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>
+              </button>
+              <button type="button" class="chat-tool-btn" onclick="document.getElementById('chat-media-input').click()" title="Send Image or Video">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-5-5L5 20"/></svg>
+              </button>
+              <button type="button" id="chat-voice-btn" class="chat-tool-btn" onclick="toggleVoiceRecording()" title="Send Voice Message">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><line x1="12" y1="18" x2="12" y2="21"/><line x1="9" y1="21" x2="15" y2="21"/></svg>
+              </button>
+            </div>
+            <input type="file" id="chat-media-input" accept="image/*,video/*" class="hidden" onchange="handleChatMediaSelect(event)" />
+            <button type="button" id="chat-tools-expand-btn" class="chat-tool-btn hidden" onclick="expandChatTools()" title="Show Tools" style="font-weight:700;font-size:16px;">&gt;</button>
+            <input type="text" id="chat-message-input" placeholder="Write a message..." onfocus="onChatInputFocus()" oninput="onChatInputChange()" onblur="onChatInputBlur()" />
+            <button type="submit" id="chat-send-btn" class="btn btn-primary hidden" title="Send" style="border-radius:50%;width:36px;height:36px;padding:0;flex-shrink:0;">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
             </button>
           </div>
-          <input type="file" id="chat-media-input" accept="image/*,video/*" class="hidden" onchange="handleChatMediaSelect(event)" />
-          <button type="button" id="chat-tools-expand-btn" class="chat-tool-btn hidden" onclick="expandChatTools()" title="Show Tools" style="font-weight:700;font-size:16px;">&gt;</button>
-          <input type="text" id="chat-message-input" placeholder="Write a message..." onfocus="onChatInputFocus()" oninput="onChatInputChange()" onblur="onChatInputBlur()" />
-          <button type="submit" id="chat-send-btn" class="btn btn-primary hidden" title="Send" style="border-radius:50%;width:36px;height:36px;padding:0;flex-shrink:0;">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
-          </button>
+          <div id="chat-voice-bar" class="voice-record-bar hidden">
+            <button type="button" class="voice-trash-btn" onclick="cancelVoiceRecording()" title="Cancel recording">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
+            </button>
+            <div id="chat-voice-pill" class="voice-pill">
+              <button type="button" id="chat-voice-pause-btn" class="voice-pause-btn" onclick="toggleVoicePause()" title="Pause / Resume">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>
+              </button>
+              <div class="voice-dots">
+                ${Array.from({ length: 22 }, (_, i) => `<span class="voice-dot" style="animation-delay:${(i % 6) * 0.14}s;"></span>`).join('')}
+              </div>
+              <span id="chat-voice-timer" class="voice-timer">0:00</span>
+            </div>
+            <button type="button" class="voice-send-btn" onclick="sendVoiceRecording()" title="Send voice message">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>
+            </button>
+          </div>
         </form>
         `}
       </div>
@@ -2683,49 +2702,111 @@ let _voiceRecorder = null;
 let _voiceChunks = [];
 let _voiceTimer = null;
 let _voiceSeconds = 0;
+let _voiceCancelled = false;
+let _voicePaused = false;
+
+function formatVoiceTimer(sec) {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+function setVoiceUiActive(active) {
+  const normal = document.getElementById('chat-normal-input-wrap');
+  const bar = document.getElementById('chat-voice-bar');
+  if (normal) normal.classList.toggle('hidden', active);
+  if (bar) bar.classList.toggle('hidden', !active);
+}
+
+function updateVoicePauseUi() {
+  const pill = document.getElementById('chat-voice-pill');
+  const pBtn = document.getElementById('chat-voice-pause-btn');
+  if (pill) pill.classList.toggle('paused', _voicePaused);
+  if (pBtn) {
+    pBtn.innerHTML = _voicePaused
+      ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>'
+      : '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>';
+  }
+}
 
 async function toggleVoiceRecording() {
-  const btn = document.getElementById('chat-voice-btn');
-  if (_voiceRecorder && _voiceRecorder.state === 'recording') {
-    _voiceRecorder.stop();
-    clearInterval(_voiceTimer);
-    if (btn) {
-      btn.classList.remove('recording');
-      btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><line x1="12" y1="18" x2="12" y2="21"/><line x1="9" y1="21" x2="15" y2="21"/></svg>';
-    }
+  if (_voiceRecorder && _voiceRecorder.state !== 'inactive') {
+    sendVoiceRecording();
     return;
   }
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     _voiceChunks = [];
     _voiceSeconds = 0;
+    _voiceCancelled = false;
+    _voicePaused = false;
     _voiceRecorder = new MediaRecorder(stream, { audioBitsPerSecond: 16000 });
     _voiceRecorder.ondataavailable = (ev) => { if (ev.data.size > 0) _voiceChunks.push(ev.data); };
     _voiceRecorder.onstop = () => {
       stream.getTracks().forEach(t => t.stop());
+      clearInterval(_voiceTimer);
+      setVoiceUiActive(false);
+      if (_voiceCancelled || _voiceChunks.length === 0) {
+        _voiceChunks = [];
+        return;
+      }
       const blob = new Blob(_voiceChunks, { type: _voiceRecorder.mimeType || 'audio/webm' });
       const reader = new FileReader();
       reader.onload = () => sendMediaMessage('voice', reader.result, '');
       reader.readAsDataURL(blob);
     };
     _voiceRecorder.start();
-    if (btn) {
-      btn.classList.add('recording');
-      btn.textContent = '⏹ 0s';
-      _voiceTimer = setInterval(() => {
-        _voiceSeconds += 1;
-        btn.textContent = `⏹ ${_voiceSeconds}s`;
-        if (_voiceSeconds >= 15 && _voiceRecorder && _voiceRecorder.state === 'recording') {
-          toggleVoiceRecording();
-        }
-      }, 1000);
-    }
+    setVoiceUiActive(true);
+    updateVoicePauseUi();
+    const timerEl = document.getElementById('chat-voice-timer');
+    if (timerEl) timerEl.textContent = '0:00';
+    _voiceTimer = setInterval(() => {
+      if (_voicePaused) return;
+      _voiceSeconds += 1;
+      const tEl = document.getElementById('chat-voice-timer');
+      if (tEl) tEl.textContent = formatVoiceTimer(_voiceSeconds);
+      if (_voiceSeconds >= 30 && _voiceRecorder && _voiceRecorder.state !== 'inactive') {
+        sendVoiceRecording();
+      }
+    }, 1000);
   } catch (err) {
     if (window.self !== window.top) {
       showToast('Google Apps Script iframe blocks inline microphone. Host index.html on Netlify/GitHub Pages/Vercel to record inline in Chrome.', 'error');
     } else {
       showToast('Microphone access denied or unavailable.', 'error');
     }
+  }
+}
+
+function toggleVoicePause() {
+  if (!_voiceRecorder || _voiceRecorder.state === 'inactive') return;
+  try {
+    if (!_voicePaused && _voiceRecorder.state === 'recording' && typeof _voiceRecorder.pause === 'function') {
+      _voiceRecorder.pause();
+      _voicePaused = true;
+    } else if (_voicePaused && _voiceRecorder.state === 'paused' && typeof _voiceRecorder.resume === 'function') {
+      _voiceRecorder.resume();
+      _voicePaused = false;
+    }
+    updateVoicePauseUi();
+  } catch (e) {}
+}
+
+function cancelVoiceRecording() {
+  _voiceCancelled = true;
+  clearInterval(_voiceTimer);
+  setVoiceUiActive(false);
+  if (_voiceRecorder && _voiceRecorder.state !== 'inactive') {
+    _voiceRecorder.stop();
+  }
+}
+
+function sendVoiceRecording() {
+  _voiceCancelled = false;
+  clearInterval(_voiceTimer);
+  setVoiceUiActive(false);
+  if (_voiceRecorder && _voiceRecorder.state !== 'inactive') {
+    _voiceRecorder.stop();
   }
 }
 
