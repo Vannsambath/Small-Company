@@ -1120,7 +1120,7 @@ function navigate(page) {
 
   const titles = {
     'dashboard': 'Dashboard',
-    'chat': 'Company Chat',
+    'chat': 'Chat',
     'work': 'Work & Tasks',
     'approvals': 'Approvals',
     'attendance': 'Attendance',
@@ -1552,13 +1552,11 @@ function renderChat() {
     return raw;
   };
 
-  const renderGroup = (label, rooms) => `
-    <div class="chat-group-label">${label}</div>
-    ${rooms.length === 0 ? '<div class="muted" style="padding:4px 10px;">None</div>' : rooms.map(r => {
-      const peer = getRoomPeer(r);
-      const msgs = state.messages.filter(m => m.roomId === r.id && canSeeMessage(m));
-      const lastMsg = msgs[msgs.length - 1];
-      return `
+  const renderRoomItem = (r) => {
+    const peer = getRoomPeer(r);
+    const msgs = state.messages.filter(m => m.roomId === r.id && canSeeMessage(m));
+    const lastMsg = msgs[msgs.length - 1];
+    return `
       <button class="chat-room-btn ${r.id === state.activeRoomId ? 'active' : ''}" onclick="selectChatRoom('${r.id}')">
         <div class="flex" style="min-width:0;flex:1;gap:10px;">
           ${peer ? renderAvatar(peer, 44, 16) : `<div class="avatar" style="width:40px;height:40px;font-size:15px;background:#e2e8f0;color:#475569;">${escapeHtml((r.name || '#')[0] === '#' ? '#' : (r.name || 'G')[0].toUpperCase())}</div>`}
@@ -1572,8 +1570,25 @@ function renderChat() {
           ${msgs.length ? `<span class="badge badge-blue" style="margin-top:2px;">${msgs.length}</span>` : ''}
         </div>
       </button>
-    `; }).join('')}
-  `;
+    `;
+  };
+
+  const activeListRooms = visibleRooms
+    .filter(r => {
+      if (!matchRoom(r)) return false;
+      if (q) return true;
+      if (r.type === 'department') {
+        return state.messages.some(m => m.roomId === r.id && canSeeMessage(m));
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      const aMsgs = state.messages.filter(m => m.roomId === a.id && canSeeMessage(m));
+      const bMsgs = state.messages.filter(m => m.roomId === b.id && canSeeMessage(m));
+      const aAt = aMsgs.length ? aMsgs[aMsgs.length - 1].createdAt : a.createdAt || '';
+      const bAt = bMsgs.length ? bMsgs[bMsgs.length - 1].createdAt : b.createdAt || '';
+      return String(bAt).localeCompare(String(aAt));
+    });
 
   const activePeer = getRoomPeer(activeRoom);
 
@@ -1599,9 +1614,7 @@ function renderChat() {
               </button>
             `).join('')}
           ` : ''}
-          ${renderGroup('Department Groups', deptRooms)}
-          ${renderGroup('Team Groups', groupRooms)}
-          ${renderGroup('Personal / Direct', personalRooms)}
+          ${activeListRooms.length === 0 ? '<div class="muted" style="padding:12px 10px;text-align:center;">No active chats yet. Search a user or click + New.</div>' : activeListRooms.map(renderRoomItem).join('')}
         </div>
       </div>
 
