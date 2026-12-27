@@ -478,11 +478,27 @@ function demoApiHandler(action, data) {
       const msg = {
         id: genId('msg'), companyId: data.companyId, roomId: data.roomId,
         senderId: data.senderId, senderName: data.senderName, senderRole: data.senderRole,
-        text: data.text, createdAt: now
+        text: data.text, seenByJson: '[]', createdAt: now
       };
       db.Messages.push(msg);
       saveDemoDb(db);
       return { ok: true, message: msg };
+    }
+    case 'markMessagesSeen': {
+      const updatedIds = [];
+      (db.Messages || []).forEach(m => {
+        if (m.companyId === data.companyId && m.roomId === data.roomId && m.senderId !== data.userId && m.senderId !== 'system') {
+          let seen = [];
+          try { seen = JSON.parse(m.seenByJson || '[]'); } catch (e) { seen = []; }
+          if (!seen.some(s => s.userId === data.userId)) {
+            seen.push({ userId: data.userId, name: data.userName || 'User', at: now });
+            m.seenByJson = JSON.stringify(seen);
+            updatedIds.push(m.id);
+          }
+        }
+      });
+      saveDemoDb(db);
+      return { ok: true, updatedIds, seenAt: now };
     }
     case 'createTask': {
       const task = {
@@ -1031,7 +1047,8 @@ async function syncFromBackend(notify = false, section = '') {
     if (res.chatRooms !== undefined) state.chatRooms = res.chatRooms;
     let chatChanged = false;
     if (res.messages !== undefined) {
-      chatChanged = res.messages.length !== state.messages.length;
+      chatChanged = res.messages.length !== state.messages.length ||
+        JSON.stringify(res.messages.map(m => m.seenByJson || '')) !== JSON.stringify(state.messages.map(m => m.seenByJson || ''));
       if (state._hasSyncedMessages) {
         const knownIds = new Set(state.messages.map(m => m.id));
         const newMsgs = res.messages.filter(m => !knownIds.has(m.id) && m.senderId !== state.user.id);
@@ -1648,6 +1665,7 @@ function renderChat() {
                 <span>${formatTime(m.createdAt)}</span>
               </div>
               <div>${renderChatMessageBody(m)}</div>
+              ${m.senderId === state.user.id ? renderMessageSeenStatus(m, activeRoom) : ''}
             </div>
           `; }).join('')}
           ${state.chatUpload ? `
@@ -1792,9 +1810,56 @@ async function startDirectChatWithUser(userId) {
   }
 }
 
+function renderMessageSeenStatus(m, room) {
+  let seen = [];
+  try { seen = JSON.parse(m.seenByJson || '[]'); } catch (e) { seen = []; }
+  const others = seen.filter(s => s.userId !== state.user.id);
+  if (others.length === 0) {
+    return `<div style="font-size:10px;opacity:0.75;text-align:right;margin-top:4px;">✓ Sent</div>`;
+  }
+  const latest = others[others.length - 1];
+  const label = room && room.type !== 'personal'
+    ? `✓✓ Seen by ${others.map(o => escapeHtml(o.name)).join(', ')} • ${formatTime(latest.at)}`
+    : `✓✓ Seen • ${formatTime(latest.at)}`;
+  return `<div style="font-size:10px;opacity:0.9;text-align:right;margin-top:4px;font-weight:600;">${label}</div>`;
+}
+
+async function markCurrentRoomSeen() {
+  if (!state.user || state.currentPage !== 'chat' || !state.activeRoomId) return;
+  if (window.innerWidth <= 860 && !state.mobileChatOpen) return;
+  const unseen = state.messages.filter(m => {
+    if (m.roomId !== state.activeRoomId || m.senderId === state.user.id || m.senderId === 'system') return false;
+    try {
+      const seen = JSON.parse(m.seenByJson || '[]');
+      return !seen.some(s => s.userId === state.user.id);
+    } catch (e) { return true; }
+  });
+  if (unseen.length === 0) return;
+
+  const now = new Date().toISOString();
+  unseen.forEach(m => {
+    let seen = [];
+    try { seen = JSON.parse(m.seenByJson || '[]'); } catch (e) { seen = []; }
+    if (!seen.some(s => s.userId === state.user.id)) {
+      seen.push({ userId: state.user.id, name: state.user.name, at: now });
+      m.seenByJson = JSON.stringify(seen);
+    }
+  });
+  saveLocalCache();
+  try {
+    await apiRequest('markMessagesSeen', {
+      companyId: state.user.companyId,
+      roomId: state.activeRoomId,
+      userId: state.user.id,
+      userName: state.user.name
+    });
+  } catch (e) {}
+}
+
 function scrollChatToBottom() {
   const box = document.getElementById('chat-messages-box');
   if (box) box.scrollTop = box.scrollHeight;
+  markCurrentRoomSeen();
   document.querySelectorAll('audio[data-drive-url]').forEach(el => {
     const u = el.getAttribute('data-drive-url') || '';
     if (u.includes('drive.google.com') && !(window._localMediaCache && window._localMediaCache[u])) {
