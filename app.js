@@ -1140,6 +1140,17 @@ async function syncFromBackend(notify = false, section = '') {
     if (res.chatRooms !== undefined) state.chatRooms = res.chatRooms;
     let chatChanged = false;
     if (res.messages !== undefined) {
+      if (state._pendingDeletedIds && state._pendingDeletedIds.size > 0) {
+        res.messages.forEach(m => {
+          if (state._pendingDeletedIds.has(m.id)) {
+            if (String(m.text || '') === '__DELETED__') {
+              state._pendingDeletedIds.delete(m.id);
+            } else {
+              m.text = '__DELETED__';
+            }
+          }
+        });
+      }
       chatChanged = res.messages.length !== state.messages.length ||
         JSON.stringify(res.messages.map(m => (m.seenByJson || '') + '|' + (m.text || ''))) !== JSON.stringify(state.messages.map(m => (m.seenByJson || '') + '|' + (m.text || '')));
       if (state._hasSyncedMessages) {
@@ -2230,24 +2241,52 @@ function exitMsgSelectMode() {
   }
 }
 
-async function deleteSelectedMessages(overrideIds) {
+function deleteSelectedMessages(overrideIds) {
   const targetIds = Array.isArray(overrideIds) ? overrideIds : (state.selectedMsgIds || []);
   const deletable = targetIds.filter(id => canDeleteChatMessage(state.messages.find(m => m.id === id)));
   if (deletable.length === 0) {
     showToast('Only your own messages under 24 hours can be deleted.', 'error');
     return;
   }
-  const promptText = deletable.length === 1
-    ? 'Are you sure you want to delete this message? It will be changed to Deleted file.'
-    : `Are you sure you want to delete ${deletable.length} selected messages? They will be changed to Deleted file.`;
-  if (!confirm(promptText)) return;
+  window._pendingConfirmDeleteIds = deletable;
+  const count = deletable.length;
+  openModal('Confirm Delete', `
+    <div style="text-align:center;padding:8px 4px 4px;">
+      <div style="width:56px;height:56px;border-radius:50%;background:#fef2f2;color:#dc2626;display:inline-flex;align-items:center;justify-content:center;margin-bottom:12px;border:1px solid #fecaca;">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+      </div>
+      <div style="font-size:17px;font-weight:700;color:var(--text);margin-bottom:6px;">
+        Delete ${count === 1 ? 'this message' : `${count} messages`}?
+      </div>
+      <p class="muted" style="font-size:13.5px;line-height:1.5;margin-bottom:18px;">
+        ${count === 1 ? 'This message' : `These ${count} messages`} will be changed to <strong>Deleted file</strong> for everyone in this chat. This action cannot be undone.
+      </p>
+      <div class="flex" style="gap:10px;justify-content:center;">
+        <button type="button" class="btn btn-secondary" style="flex:1;border-radius:10px;padding:10px 14px;" onclick="closeModal()">Cancel</button>
+        <button type="button" class="btn btn-danger" style="flex:1;border-radius:10px;padding:10px 14px;display:inline-flex;align-items:center;justify-content:center;gap:6px;" onclick="confirmDeleteSelectedMessages()">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+          Delete
+        </button>
+      </div>
+    </div>
+  `);
+}
 
+async function confirmDeleteSelectedMessages() {
+  const deletable = window._pendingConfirmDeleteIds || [];
+  window._pendingConfirmDeleteIds = [];
+  closeModal();
+  if (deletable.length === 0) return;
+
+  if (!state._pendingDeletedIds) state._pendingDeletedIds = new Set();
   deletable.forEach(id => {
+    state._pendingDeletedIds.add(id);
     const m = state.messages.find(x => x.id === id);
     if (m) m.text = '__DELETED__';
   });
   state.chatSelectMode = false;
   state.selectedMsgIds = [];
+  saveLocalCache();
   renderCurrentPage();
 
   const res = await apiRequest('deleteMessages', {
@@ -2256,7 +2295,9 @@ async function deleteSelectedMessages(overrideIds) {
     messageIds: deletable
   });
   if (!res.ok) {
+    deletable.forEach(id => state._pendingDeletedIds.delete(id));
     showToast(res.error || 'Could not delete message.', 'error');
+    syncFromBackend(false, 'chat');
   } else {
     showToast('Deleted successfully.');
   }
