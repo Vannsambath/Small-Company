@@ -777,6 +777,8 @@ async function enterApp() {
 }
 
 async function getPermissionState(name) {
+  if (name === 'microphone' && state.permGranted && state.permGranted.mic) return 'granted';
+  if (name === 'geolocation' && state.permGranted && state.permGranted.geo) return 'granted';
   try {
     if (navigator.permissions && navigator.permissions.query) {
       const res = await navigator.permissions.query({ name });
@@ -834,9 +836,11 @@ function openPermissionsModal(mic, geo) {
 }
 
 async function requestMicPermission() {
+  state.permGranted = state.permGranted || { mic: false, geo: false };
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     stream.getTracks().forEach(t => t.stop());
+    state.permGranted.mic = true;
     showToast('Microphone enabled!', 'success');
   } catch (e) {
     showToast('Please allow Microphone in your browser site settings.', 'error');
@@ -848,8 +852,10 @@ async function requestMicPermission() {
 }
 
 async function requestGpsPermission() {
+  state.permGranted = state.permGranted || { mic: false, geo: false };
   try {
     state.currentGps = await getCurrentGpsPosition();
+    state.permGranted.geo = true;
     showToast('Location GPS enabled!', 'success');
   } catch (e) {
     showToast('Please allow Location in your browser site settings.', 'error');
@@ -1557,17 +1563,17 @@ function renderChat() {
     const msgs = state.messages.filter(m => m.roomId === r.id && canSeeMessage(m));
     const lastMsg = msgs[msgs.length - 1];
     return `
-      <button class="chat-room-btn ${r.id === state.activeRoomId ? 'active' : ''}" onclick="selectChatRoom('${r.id}')">
-        <div class="flex" style="min-width:0;flex:1;gap:10px;">
-          ${peer ? renderAvatar(peer, 44, 16) : `<div class="avatar" style="width:40px;height:40px;font-size:15px;background:#e2e8f0;color:#475569;">${escapeHtml((r.name || '#')[0] === '#' ? '#' : (r.name || 'G')[0].toUpperCase())}</div>`}
+      <button class="chat-room-btn ${r.id === state.activeRoomId ? 'active' : ''}" onclick="selectChatRoom('${r.id}')" style="padding:12px;">
+        <div class="flex" style="min-width:0;flex:1;gap:12px;">
+          ${peer ? renderAvatar(peer, 56, 20) : `<div class="avatar" style="width:52px;height:52px;font-size:18px;background:#e2e8f0;color:#475569;">${escapeHtml((r.name || '#')[0] === '#' ? '#' : (r.name || 'G')[0].toUpperCase())}</div>`}
           <div style="min-width:0;flex:1;">
-            <div style="font-weight:600;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(peer ? peer.name : r.name)}</div>
-            <div class="muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(getPreviewText(lastMsg))}</div>
+            <div style="font-weight:700;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(peer ? peer.name : r.name)}</div>
+            <div class="muted" style="font-size:13.5px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(getPreviewText(lastMsg))}</div>
           </div>
         </div>
-        <div style="text-align:right;flex-shrink:0;margin-left:8px;">
-          <div class="muted" style="font-size:11px;">${lastMsg ? formatTime(lastMsg.createdAt).split(',')[0] : ''}</div>
-          ${msgs.length ? `<span class="badge badge-blue" style="margin-top:2px;">${msgs.length}</span>` : ''}
+        <div style="text-align:right;flex-shrink:0;margin-left:10px;">
+          <div class="muted" style="font-size:12px;">${lastMsg ? formatTime(lastMsg.createdAt).split(',')[0] : ''}</div>
+          ${msgs.length ? `<span class="badge badge-blue" style="margin-top:4px;font-size:12px;padding:3px 9px;">${msgs.length}</span>` : ''}
         </div>
       </button>
     `;
@@ -1595,22 +1601,18 @@ function renderChat() {
   return `
     <div class="chat-layout ${state.mobileChatOpen ? 'mobile-chat-open' : ''}">
       <div class="chat-sidebar">
-        <div class="chat-sidebar-top">
-          <strong>Channels</strong>
-          <button class="btn btn-primary btn-sm" onclick="openNewChatModal()">+ New</button>
-        </div>
-        <div style="padding:8px 10px;border-bottom:1px solid var(--border);background:var(--surface);">
+        <div style="padding:12px;border-bottom:1px solid var(--border);background:var(--surface);">
           <input type="text" id="chat-user-search" value="${escapeHtml(state.chatSearch || '')}"
             oninput="filterChatSearch(this.value)" placeholder="Search users or channels..."
-            style="width:100%;padding:6px 10px;border:1px solid var(--border);border-radius:8px;font-size:12px;outline:none;" />
+            style="width:100%;padding:12px 16px;border:1px solid var(--border);border-radius:24px;font-size:16px;outline:none;background:var(--surface-alt);" />
         </div>
         <div class="chat-rooms-list">
           ${q ? `
             <div class="chat-group-label">Company Users (${matchedUsers.length})</div>
             ${matchedUsers.length === 0 ? '<div class="muted" style="padding:4px 10px;">No users found</div>' : matchedUsers.map(u => `
-              <button class="chat-room-btn" onclick="startDirectChatWithUser('${u.id}')">
-                <span class="flex">${renderAvatar(u, 24, 11)}<span>${escapeHtml(u.name)}</span></span>
-                <span class="muted">${escapeHtml(u.role)}</span>
+              <button class="chat-room-btn" onclick="startDirectChatWithUser('${u.id}')" style="padding:12px;">
+                <span class="flex" style="gap:12px;">${renderAvatar(u, 48, 18)}<span style="font-size:16px;font-weight:600;">${escapeHtml(u.name)}</span></span>
+                <span class="muted" style="font-size:13px;">${escapeHtml(u.role)}</span>
               </button>
             `).join('')}
           ` : ''}
