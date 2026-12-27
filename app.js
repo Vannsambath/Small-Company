@@ -1921,6 +1921,7 @@ async function markCurrentRoomSeen() {
 }
 
 function scrollChatToBottom() {
+  if (state.chatSelectMode) return;
   const box = document.getElementById('chat-messages-box');
   if (box) box.scrollTop = box.scrollHeight;
   markCurrentRoomSeen();
@@ -2070,24 +2071,42 @@ function openMsgContextMenu(x, y, msgId) {
 }
 
 function enterMsgSelectMode(msgId) {
+  const box = document.getElementById('chat-messages-box');
+  const prevScroll = box ? box.scrollTop : null;
   state.chatSelectMode = true;
   state.selectedMsgIds = msgId ? [msgId] : [];
   renderCurrentPage();
+  if (prevScroll !== null) {
+    const newBox = document.getElementById('chat-messages-box');
+    if (newBox) newBox.scrollTop = prevScroll;
+  }
 }
 
 function toggleMsgSelection(msgId) {
+  const box = document.getElementById('chat-messages-box');
+  const prevScroll = box ? box.scrollTop : null;
   const list = Array.isArray(state.selectedMsgIds) ? [...state.selectedMsgIds] : [];
   const idx = list.indexOf(msgId);
   if (idx >= 0) list.splice(idx, 1);
   else list.push(msgId);
   state.selectedMsgIds = list;
   renderCurrentPage();
+  if (prevScroll !== null) {
+    const newBox = document.getElementById('chat-messages-box');
+    if (newBox) newBox.scrollTop = prevScroll;
+  }
 }
 
 function exitMsgSelectMode() {
+  const box = document.getElementById('chat-messages-box');
+  const prevScroll = box ? box.scrollTop : null;
   state.chatSelectMode = false;
   state.selectedMsgIds = [];
   renderCurrentPage();
+  if (prevScroll !== null) {
+    const newBox = document.getElementById('chat-messages-box');
+    if (newBox) newBox.scrollTop = prevScroll;
+  }
 }
 
 async function deleteSelectedMessages(overrideIds) {
@@ -2136,9 +2155,10 @@ function openForwardModal(overrideIds) {
   const generalRoom = state.chatRooms.find(r => r.type === 'department' && r.name === '#general');
   const peers = state.users.filter(u => u.id !== state.user.id);
   openModal(`Forward ${ids.length > 1 ? ids.length + ' Messages' : 'Message'}`, `
-    <div style="display:flex;flex-direction:column;gap:8px;max-height:60vh;overflow-y:auto;">
+    <input type="text" id="forward-search-input" placeholder="Search name..." oninput="filterForwardList(this.value)" style="width:100%;padding:10px 14px;border:1px solid var(--border);border-radius:10px;margin-bottom:10px;font-size:14px;outline:none;background:var(--surface-alt);" />
+    <div id="forward-targets-list" style="display:flex;flex-direction:column;gap:8px;max-height:55vh;overflow-y:auto;">
       ${generalRoom ? `
-        <button type="button" class="chat-room-btn" onclick="executeForwardToRoom('${generalRoom.id}', '')" style="padding:10px 12px;border:1px solid var(--border);border-radius:10px;">
+        <button type="button" class="chat-room-btn forward-target-item" data-name="#general general" onclick="executeForwardToRoom('${generalRoom.id}', '')" style="padding:10px 12px;border:1px solid var(--border);border-radius:10px;">
           <span class="flex" style="gap:10px;"><div class="avatar" style="width:36px;height:36px;background:#e2e8f0;color:#475569;">#</div><strong>#general</strong></span>
           <span class="btn btn-primary btn-sm">Send</span>
         </button>
@@ -2149,7 +2169,7 @@ function openForwardModal(overrideIds) {
           try { const mem = JSON.parse(r.membersJson || '[]'); return mem.includes(state.user.id) && mem.includes(u.id); } catch (_) { return false; }
         });
         return `
-          <button type="button" class="chat-room-btn" onclick="executeForwardToRoom('${dm ? dm.id : ''}', '${u.id}')" style="padding:10px 12px;border:1px solid var(--border);border-radius:10px;">
+          <button type="button" class="chat-room-btn forward-target-item" data-name="${escapeHtml((u.name || '').toLowerCase())}" onclick="executeForwardToRoom('${dm ? dm.id : ''}', '${u.id}')" style="padding:10px 12px;border:1px solid var(--border);border-radius:10px;">
             <span class="flex" style="gap:10px;">${renderAvatar(u, 36, 14)}<strong>${escapeHtml(u.name)}</strong></span>
             <span class="btn btn-primary btn-sm">Send</span>
           </button>
@@ -2157,6 +2177,14 @@ function openForwardModal(overrideIds) {
       }).join('')}
     </div>
   `);
+}
+
+function filterForwardList(query) {
+  const q = String(query || '').trim().toLowerCase();
+  document.querySelectorAll('#forward-targets-list .forward-target-item').forEach(el => {
+    const name = el.getAttribute('data-name') || '';
+    el.style.display = (!q || name.includes(q)) ? '' : 'none';
+  });
 }
 
 async function executeForwardToRoom(targetRoomId, targetUserId) {
@@ -2183,7 +2211,7 @@ async function executeForwardToRoom(targetRoomId, targetUserId) {
   if (!roomId) return;
 
   closeModal();
-  const res = await apiRequest('forwardMessages', {
+  let res = await apiRequest('forwardMessages', {
     companyId: state.user.companyId,
     targetRoomId: roomId,
     senderId: state.user.id,
@@ -2191,6 +2219,26 @@ async function executeForwardToRoom(targetRoomId, targetUserId) {
     senderRole: state.user.role || '',
     messageIds: ids
   });
+
+  if (!res.ok && String(res.error || '').includes('Unknown action')) {
+    const sent = [];
+    for (const id of ids) {
+      const src = state.messages.find(m => m.id === id);
+      if (src && src.senderId !== 'system' && String(src.text || '') !== '__DELETED__') {
+        const sRes = await apiRequest('sendMessage', {
+          companyId: state.user.companyId,
+          roomId: roomId,
+          senderId: state.user.id,
+          senderName: state.user.name,
+          senderRole: state.user.role || '',
+          text: src.text
+        });
+        if (sRes.ok && sRes.message) sent.push(sRes.message);
+      }
+    }
+    res = sent.length > 0 ? { ok: true, messages: sent } : { ok: false, error: 'Forward failed.' };
+  }
+
   if (res.ok && Array.isArray(res.messages)) {
     state.messages.push(...res.messages);
     state.chatSelectMode = false;
@@ -2204,6 +2252,7 @@ async function executeForwardToRoom(targetRoomId, targetUserId) {
 }
 
 function openMediaFullModal(kind, url) {
+  if (state.chatSelectMode) return;
   if (kind === 'image') {
     openModal('Full View — Image', `
       <div class="flex-between mb-1">
