@@ -319,6 +319,7 @@ tr:hover td { background: #fafbfd; }
 .is-syncing .sync-icon { animation: spin 0.7s linear infinite; }
 
 @media (max-width: 860px) {
+  html, body { overflow-x: hidden; max-width: 100vw; }
   .sidebar { position: fixed; left: -270px; z-index: 50; transition: left 0.2s ease, right 0.2s ease; box-shadow: var(--shadow-lg); }
   .sidebar.open { left: 0; }
   .app-shell.sidebar-right .sidebar { left: auto; right: -270px; }
@@ -326,11 +327,16 @@ tr:hover td { background: #fafbfd; }
   .app-shell.sidebar-collapsed .sidebar { display: flex; }
   .topbar { padding: 0 12px; height: 54px; }
   .topbar-left h2 { font-size: 15px; }
-  .page-container { padding: 12px; }
+  .page-container { padding: 12px; max-width: 100vw; overflow-x: hidden; }
   .card { padding: 14px; }
+  .card-header .flex { width: 100%; flex-wrap: wrap; }
   .kpi-grid { grid-template-columns: 1fr 1fr; gap: 10px; }
   .grid-2, .form-row, .chat-layout, .settings-layout { grid-template-columns: 1fr; }
+  .settings-layout > div { min-width: 0; }
+  .settings-menu { flex-direction: row; overflow-x: auto; gap: 6px; padding: 8px; -webkit-overflow-scrolling: touch; }
+  .settings-menu-btn { width: auto; flex: 0 0 auto; white-space: nowrap; padding: 8px 12px; }
   .form-group input, .form-group select, .form-group textarea, .chat-input-bar input { font-size: 16px; }
+  #user-search-input { width: 100% !important; min-width: 0 !important; flex: 1; }
   .chat-layout { height: calc(100dvh - 76px); min-height: 460px; grid-template-columns: 1fr; }
   .chat-sidebar { max-height: none; height: 100%; border-right: none; border-bottom: none; background: var(--surface); }
   .chat-room-btn { padding: 10px 10px; border-radius: 12px; }

@@ -3449,7 +3449,7 @@ function renderSettings() {
     contentHtml = `
       <div class="card">
         <div class="card-header"><div class="card-title">My Profile &amp; Menu Layout</div></div>
-        <div style="display:flex;align-items:center;gap:14px;margin-bottom:14px;">
+        <div style="display:flex;align-items:center;gap:12px;margin-bottom:14px;flex-wrap:wrap;">
           <span ${state.user.avatarUrl ? `style="cursor:pointer;" onclick="openMediaFullModal('image','${state.user.avatarUrl}')" title="Click to view full photo"` : ''}>${renderAvatar(state.user, 56, 20)}</span>
           <div style="flex:1;">
             <strong style="font-size:16px;">${escapeHtml(state.user.name)}</strong>
