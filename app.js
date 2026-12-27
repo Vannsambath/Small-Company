@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.23.0';
-const APP_UPDATED_AT = '2026-12-27 23:02';
+const APP_VERSION = 'v1.24.0';
+const APP_UPDATED_AT = '2026-12-27 23:05';
 
 const DEFAULT_SHEET_URL = 'https://script.google.com/macros/s/AKfycbyO6q3Fdm6kZ3ot23udem_y5jMmKvm_2-58eynnyyVHHmCSckmgQqLufpdeKVZD7fV6/exec';
 
@@ -1813,25 +1813,58 @@ function renderChat() {
           ${activePeer ? `<button type="button" class="btn btn-ghost btn-sm" onclick="openViewUserModal('${activePeer.id}')">ℹ Info</button>` : ''}
         </div>
         <div class="chat-messages" id="chat-messages-box">
-          ${roomMessages.length === 0 ? '<p class="muted">No messages yet. Say hello!</p>' : roomMessages.map(m => {
+          ${roomMessages.length === 0 ? '<p class="muted">No messages yet. Say hello!</p>' : roomMessages.map((m, idx) => {
             const isSystem = m.senderId === 'system';
+            const isMine = m.senderId === state.user.id;
             const isDeleted = String(m.text || '') === '__DELETED__';
             const isSelected = Boolean(state.chatSelectMode && Array.isArray(state.selectedMsgIds) && state.selectedMsgIds.includes(m.id));
+            const prev = idx > 0 ? roomMessages[idx - 1] : null;
+            const next = idx < roomMessages.length - 1 ? roomMessages[idx + 1] : null;
+            const curMs = new Date(m.createdAt).getTime();
+            const prevMs = prev ? new Date(prev.createdAt).getTime() : 0;
+            const nextMs = next ? new Date(next.createdAt).getTime() : 0;
+            const showDivider = !prev || isNaN(curMs) || isNaN(prevMs) || (curMs - prevMs) >= 300000;
+            const isFirstInGroup = showDivider || !prev || prev.senderId !== m.senderId || prev.senderId === 'system';
+            const isLastInGroup = !next || next.senderId !== m.senderId || next.senderId === 'system' || isNaN(nextMs) || (nextMs - curMs) >= 300000;
             const senderObj = isSystem
               ? null
-              : (m.senderId === state.user.id ? state.user : (state.users.find(u => u.id === m.senderId) || { name: m.senderName }));
-            return `
-            <div class="msg-bubble ${m.senderId === state.user.id ? 'mine' : ''} ${isDeleted ? 'deleted' : ''} ${isSelected ? 'msg-selected' : ''}"
-              ${isSystem ? 'style="background:var(--primary-soft);border-color:var(--primary);align-self:center;max-width:92%;text-align:center;"' : `oncontextmenu="onMsgContextMenu(event, '${m.id}')" ontouchstart="onMsgTouchStart(event, '${m.id}')" ontouchmove="onMsgTouchMove(event)" ontouchend="onMsgTouchEnd()" ontouchcancel="onMsgTouchEnd()" onclick="onMsgBubbleClick(event, '${m.id}')"`}>
-              <div class="msg-meta" ${isSystem ? 'style="justify-content:center;color:var(--primary);font-weight:600;"' : 'style="align-items:center;"'}>
-                ${senderObj ? `<span class="flex" style="gap:5px;${senderObj.id ? 'cursor:pointer;' : ''}" ${senderObj.id && !state.chatSelectMode ? `onclick="openViewUserModal('${senderObj.id}')"` : ''}>${renderAvatar(senderObj, 20, 10)}<strong>${escapeHtml(m.senderName)}</strong></span>` : `<strong>${escapeHtml(m.senderName)}</strong>`}
-                <span>${escapeHtml(m.senderRole || '')}</span>
-                <span>${formatTime(m.createdAt)}</span>
+              : (isMine ? state.user : (state.users.find(u => u.id === m.senderId) || { name: m.senderName }));
+            const isMediaCard = !isDeleted && (String(m.text || '').startsWith('__MEDIA__:'));
+            const dividerHtml = showDivider ? `<div class="msg-time-divider">${escapeHtml(formatTime(m.createdAt))}</div>` : '';
+
+            if (isSystem) {
+              return `${dividerHtml}
+                <div class="msg-bubble" style="background:var(--primary-soft);color:var(--primary);align-self:center;max-width:92%;text-align:center;font-size:12.5px;font-weight:600;margin:6px 0;">
+                  <div>${renderChatMessageBody(m)}</div>
+                </div>`;
+            }
+
+            const fwdBtn = (isMediaCard && !state.chatSelectMode)
+              ? `<button type="button" class="msg-quick-forward" onclick="event.stopPropagation();openForwardModal(['${m.id}'])" title="Forward"><svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M14 9V5l7 7-7 7v-4.1c-5 0-8.5 1.6-11 5.1 1-5 4-10 11-11z"/></svg></button>`
+              : '';
+
+            const bubbleHtml = `
+              <div class="msg-bubble ${isMine ? 'mine' : ''} ${isDeleted ? 'deleted' : ''} ${isSelected ? 'msg-selected' : ''}"
+                oncontextmenu="onMsgContextMenu(event, '${m.id}')" ontouchstart="onMsgTouchStart(event, '${m.id}')" ontouchmove="onMsgTouchMove(event)" ontouchend="onMsgTouchEnd()" ontouchcancel="onMsgTouchEnd()" onclick="onMsgBubbleClick(event, '${m.id}')">
+                <div>${renderChatMessageBody(m)}</div>
+              </div>`;
+
+            const groupNameHtml = (!isMine && isFirstInGroup && activeRoom && activeRoom.type !== 'personal')
+              ? `<div class="msg-group-sender">${escapeHtml(m.senderName)}</div>`
+              : '';
+
+            const seenHtml = (isMine && !isDeleted && isLastInGroup)
+              ? `<div style="padding-right:4px;margin-bottom:4px;">${renderMessageSeenStatus(m, activeRoom)}</div>`
+              : '';
+
+            return `${dividerHtml}${groupNameHtml}
+              <div class="msg-row ${isMine ? 'mine' : ''} ${isLastInGroup ? 'group-end' : ''}">
+                ${!isMine ? `<div class="msg-avatar-slot">${(isLastInGroup && senderObj) ? `<span style="cursor:pointer;" ${senderObj.id && !state.chatSelectMode ? `onclick="openViewUserModal('${senderObj.id}')"` : ''}>${renderAvatar(senderObj, 28, 11)}</span>` : ''}</div>` : fwdBtn}
+                ${bubbleHtml}
+                ${!isMine ? fwdBtn : ''}
               </div>
-              <div>${renderChatMessageBody(m)}</div>
-              ${m.senderId === state.user.id && !isDeleted ? renderMessageSeenStatus(m, activeRoom) : ''}
-            </div>
-          `; }).join('')}
+              ${seenHtml}`;
+          }).join('')}
           ${state.chatUpload ? `
             <div class="upload-progress-bubble" id="chat-upload-bubble">
               <div class="flex-between">
