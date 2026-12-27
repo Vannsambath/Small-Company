@@ -2952,6 +2952,12 @@ function renderAttendance() {
           </div>
           <button type="button" class="btn btn-ghost btn-sm" onclick="refreshAttendanceGps()">📍 Check GPS</button>
         </div>
+        ${(gps || hasZone) ? renderMiniGoogleMap(
+          gps ? gps.lat : cfg.zoneLat,
+          gps ? gps.lng : cfg.zoneLng,
+          gps ? `Your GPS (${gps.lat.toFixed(5)}, ${gps.lng.toFixed(5)})` : `Office Zone (${cfg.zoneLat}, ${cfg.zoneLng})`,
+          190
+        ) : ''}
       </div>
 
       <div class="kpi-grid" style="margin-bottom:14px;">
@@ -3969,8 +3975,11 @@ function renderSettings() {
         </div>
         <form onsubmit="saveAttendanceSettingsForm(event)">
           <div class="form-row">
-            <div class="form-group"><label>Zone Latitude</label><input type="text" id="att-zone-lat" value="${cfg.zoneLat !== null ? cfg.zoneLat : ''}" placeholder="e.g. 11.556374" /></div>
-            <div class="form-group"><label>Zone Longitude</label><input type="text" id="att-zone-lng" value="${cfg.zoneLng !== null ? cfg.zoneLng : ''}" placeholder="e.g. 104.928209" /></div>
+            <div class="form-group"><label>Zone Latitude</label><input type="text" id="att-zone-lat" value="${cfg.zoneLat !== null ? cfg.zoneLat : ''}" placeholder="e.g. 11.556374" oninput="updateAttendanceSettingsMapPreview()" /></div>
+            <div class="form-group"><label>Zone Longitude</label><input type="text" id="att-zone-lng" value="${cfg.zoneLng !== null ? cfg.zoneLng : ''}" placeholder="e.g. 104.928209" oninput="updateAttendanceSettingsMapPreview()" /></div>
+          </div>
+          <div id="att-settings-map-wrap" style="margin-bottom:12px;">
+            ${cfg.zoneLat !== null && cfg.zoneLng !== null ? renderMiniGoogleMap(cfg.zoneLat, cfg.zoneLng, `Office Zone (${cfg.zoneLat}, ${cfg.zoneLng})`, 200) : ''}
           </div>
           <div class="form-row">
             <div class="form-group"><label>Allowed Radius (meters)</label><input type="number" id="att-zone-radius" value="${cfg.zoneRadius}" min="10" /></div>
@@ -4498,11 +4507,41 @@ function cancelDisconnectCountdown() {
   showToast('Disconnect cancelled', 'info');
 }
 
+function renderMiniGoogleMap(lat, lng, label, heightPx = 190) {
+  const la = parseFloat(lat);
+  const ln = parseFloat(lng);
+  if (isNaN(la) || isNaN(ln)) return '';
+  const embedUrl = `https://maps.google.com/maps?q=${la},${ln}&z=16&output=embed`;
+  const openUrl = `https://www.google.com/maps?q=${la},${ln}`;
+  return `
+    <div style="margin-top:10px;border:1px solid var(--border);border-radius:10px;overflow:hidden;background:#e2e8f0;">
+      <div class="flex-between" style="padding:6px 10px;background:var(--surface);border-bottom:1px solid var(--border);font-size:12px;">
+        <span class="muted" style="font-weight:600;">🗺️ ${escapeHtml(label || `${la}, ${ln}`)}</span>
+        <a href="${openUrl}" target="_blank" rel="noopener" style="color:var(--primary);font-weight:600;text-decoration:none;">Open Google Maps ↗</a>
+      </div>
+      <iframe src="${embedUrl}" style="width:100%;height:${heightPx}px;border:0;display:block;" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
+    </div>
+  `;
+}
+
+function updateAttendanceSettingsMapPreview() {
+  const wrap = document.getElementById('att-settings-map-wrap');
+  const latEl = document.getElementById('att-zone-lat');
+  const lngEl = document.getElementById('att-zone-lng');
+  if (!wrap || !latEl || !lngEl) return;
+  const la = parseFloat(latEl.value.trim());
+  const ln = parseFloat(lngEl.value.trim());
+  wrap.innerHTML = (!isNaN(la) && !isNaN(ln))
+    ? renderMiniGoogleMap(la, ln, `Office Zone (${la}, ${ln})`, 200)
+    : '';
+}
+
 async function fillAttendanceCurrentLocation() {
   try {
     const gps = await getCurrentGpsPosition();
     document.getElementById('att-zone-lat').value = gps.lat;
     document.getElementById('att-zone-lng').value = gps.lng;
+    updateAttendanceSettingsMapPreview();
     showToast('Location filled from GPS!', 'success');
   } catch (err) {
     showToast(err.message, 'error');
