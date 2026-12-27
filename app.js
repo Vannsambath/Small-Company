@@ -1812,17 +1812,19 @@ function renderChatMessageBody(m) {
       const rawUrl = media.url || media.data || '';
       const src = (window._localMediaCache && window._localMediaCache[rawUrl]) || rawUrl;
       if (media.type === 'image') {
-        return `${cap}<img src="${src}" class="chat-media-img" alt="Image" onclick="openMediaFullModal('image','${src}')" /><div class="mt-1"><button type="button" class="link-btn" style="color:inherit;font-size:11px;" onclick="openMediaFullModal('image','${src}')">⛶ Full View</button></div>`;
+        return `${cap}<img src="${src}" class="chat-media-img" alt="Image" onclick="openMediaFullModal('image','${src}')" />`;
       }
       if (media.type === 'video') {
         const localSrc = window._localMediaCache && window._localMediaCache[rawUrl];
-        if (localSrc) {
-          return `${cap}<video src="${localSrc}" class="chat-media-video" controls playsinline></video><div class="mt-1"><button type="button" class="link-btn" style="color:inherit;font-size:11px;" onclick="openMediaFullModal('video','${localSrc}')">⛶ Full View</button></div>`;
-        }
-        if (media.previewUrl) {
-          return `${cap}<div style="position:relative;width:320px;max-width:100%;margin-top:4px;"><iframe src="${media.previewUrl}" style="border:none;width:100%;height:220px;border-radius:8px;display:block;background:#000;" allow="autoplay" allowfullscreen></iframe><div style="position:absolute;top:4px;right:4px;width:54px;height:54px;background:#000;border-radius:6px;z-index:2;" title="Use Full View below"></div></div><div class="mt-1"><button type="button" class="link-btn" style="color:inherit;font-size:11px;" onclick="openMediaFullModal('iframe','${media.previewUrl}')">⛶ Full View</button></div>`;
-        }
-        return `${cap}<video src="${src}" class="chat-media-video" controls playsinline></video><div class="mt-1"><button type="button" class="link-btn" style="color:inherit;font-size:11px;" onclick="openMediaFullModal('video','${src}')">⛶ Full View</button></div>`;
+        const kind = localSrc ? 'video' : (media.previewUrl ? 'iframe' : 'video');
+        const playUrl = localSrc || media.previewUrl || src;
+        const driveIdMatch = String(media.previewUrl || rawUrl).match(/\/d\/([a-zA-Z0-9_-]+)|[?&]id=([a-zA-Z0-9_-]+)/);
+        const driveId = driveIdMatch ? (driveIdMatch[1] || driveIdMatch[2]) : '';
+        const thumbUrl = driveId ? `https://drive.google.com/thumbnail?id=${driveId}&sz=w600` : '';
+        return `${cap}<div onclick="openMediaFullModal('${kind}','${playUrl}')" style="position:relative;width:240px;max-width:100%;height:150px;border-radius:10px;overflow:hidden;background:#0f172a;cursor:pointer;margin-top:4px;display:flex;align-items:center;justify-content:center;">
+          ${thumbUrl ? `<img src="${thumbUrl}" style="width:100%;height:100%;object-fit:cover;opacity:0.85;" onerror="this.style.display='none'" />` : (localSrc ? `<video src="${localSrc}#t=0.5" preload="metadata" muted style="width:100%;height:100%;object-fit:cover;opacity:0.85;pointer-events:none;"></video>` : '')}
+          <div style="position:absolute;width:48px;height:48px;border-radius:50%;background:rgba(15,23,42,0.78);color:#fff;display:flex;align-items:center;justify-content:center;font-size:20px;box-shadow:0 4px 12px rgba(0,0,0,0.35);">▶</div>
+        </div>`;
       }
       if (media.type === 'voice') {
         const localSrc = window._localMediaCache && window._localMediaCache[rawUrl];
