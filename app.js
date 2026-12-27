@@ -833,16 +833,38 @@ async function enterApp() {
   checkRequiredPermissions();
 }
 
+function getSavedPermissions() {
+  try {
+    return JSON.parse(localStorage.getItem('sc_app_permissions') || '{}') || {};
+  } catch (e) { return {}; }
+}
+
+function savePermissionFlag(key, val) {
+  const cur = getSavedPermissions();
+  cur[key] = Boolean(val);
+  try { localStorage.setItem('sc_app_permissions', JSON.stringify(cur)); } catch (e) {}
+}
+
 async function getPermissionState(name) {
-  if (name === 'microphone' && state.permGranted && state.permGranted.mic) return 'granted';
-  if (name === 'geolocation' && state.permGranted && state.permGranted.geo) return 'granted';
+  const key = name === 'microphone' ? 'mic' : 'geo';
+  if (state.permGranted && state.permGranted[key]) return 'granted';
+  const saved = getSavedPermissions();
   try {
     if (navigator.permissions && navigator.permissions.query) {
       const res = await navigator.permissions.query({ name });
-      return res.state; // 'granted' | 'prompt' | 'denied'
+      if (res.state === 'granted') {
+        savePermissionFlag(key, true);
+        return 'granted';
+      }
+      if (res.state === 'denied') {
+        savePermissionFlag(key, false);
+        return 'denied';
+      }
+      if (saved[key]) return 'granted';
+      return res.state;
     }
   } catch (e) {}
-  return 'prompt';
+  return saved[key] ? 'granted' : 'prompt';
 }
 
 async function checkRequiredPermissions() {
@@ -850,84 +872,111 @@ async function checkRequiredPermissions() {
   const inIframe = window.self !== window.top;
   const mic = await getPermissionState('microphone');
   const geo = await getPermissionState('geolocation');
-  // Google Apps Script iframe blocks WebRTC microphone; native audio capture fallback is used automatically
+  state.permStatus = { mic: inIframe && mic === 'denied' ? 'granted' : mic, geo };
   const needsMic = !inIframe && mic !== 'granted';
   const needsGeo = geo !== 'granted';
-  if (needsMic || needsGeo) {
-    openPermissionsModal(inIframe && mic === 'denied' ? 'granted' : mic, geo);
-  }
+  if (!needsMic && !needsGeo) return;
+  openPermissionsModal(state.permStatus.mic, geo);
 }
 
 function openPermissionsModal(mic, geo) {
   const micOk = mic === 'granted';
   const geoOk = geo === 'granted';
+  if (micOk && geoOk) {
+    closeModal();
+    return;
+  }
+  const missingCount = (!micOk ? 1 : 0) + (!geoOk ? 1 : 0);
   openModal('Enable App Permissions', `
-    <p class="muted mb-2">Enable Microphone (for Voice Chat) and Location GPS (for Attendance Check-In/Out) to use all features on your phone.</p>
+    <p class="muted mb-2">Please enable the remaining permission${missingCount > 1 ? 's' : ''} below to use all features on your phone.</p>
+    ${!micOk ? `
     <div class="card" style="background:var(--surface-alt);margin-bottom:10px;padding:12px;">
       <div class="flex-between">
         <div>
           <strong>🎤 Microphone (Voice Chat)</strong>
-          <div class="muted">${micOk ? 'Ready to record voice' : mic === 'denied' ? 'Blocked in browser settings' : 'Permission needed'}</div>
+          <div class="muted">${mic === 'denied' ? 'Blocked in browser settings' : 'Permission needed'}</div>
         </div>
-        ${micOk
-          ? '<span class="badge badge-green">✓ Enabled</span>'
-          : `<button type="button" class="btn btn-primary btn-sm" onclick="requestMicPermission()">Enable</button>`}
+        <button type="button" class="btn btn-primary btn-sm" onclick="requestMicPermission()">Enable</button>
       </div>
-    </div>
+    </div>` : ''}
+    ${!geoOk ? `
     <div class="card" style="background:var(--surface-alt);margin-bottom:14px;padding:12px;">
       <div class="flex-between">
         <div>
           <strong>📍 Location (GPS Attendance)</strong>
-          <div class="muted">${geoOk ? 'Ready for Check-In/Out' : geo === 'denied' ? 'Blocked in browser settings' : 'Permission needed'}</div>
+          <div class="muted">${geo === 'denied' ? 'Blocked in browser settings' : 'Permission needed'}</div>
         </div>
-        ${geoOk
-          ? '<span class="badge badge-green">✓ Enabled</span>'
-          : `<button type="button" class="btn btn-primary btn-sm" onclick="requestGpsPermission()">Enable</button>`}
+        <button type="button" class="btn btn-primary btn-sm" onclick="requestGpsPermission()">Enable</button>
       </div>
-    </div>
+    </div>` : ''}
     <div class="flex">
-      ${(!micOk || !geoOk) ? `<button type="button" class="btn btn-success" style="flex:1;" onclick="requestAllPermissions()">Enable All Automatically</button>` : ''}
-      <button type="button" class="btn btn-secondary" onclick="closeModal()">${micOk && geoOk ? 'Done' : 'Later'}</button>
+      <button type="button" class="btn btn-success" style="flex:1;" onclick="requestAllPermissions()">${missingCount > 1 ? 'Enable All Automatically' : 'Enable Automatically'}</button>
+      <button type="button" class="btn btn-secondary" onclick="closeModal()">Later</button>
     </div>
   `);
 }
 
-async function requestMicPermission() {
+async function requestMicPermission(fromSettings = false) {
   state.permGranted = state.permGranted || { mic: false, geo: false };
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     stream.getTracks().forEach(t => t.stop());
     state.permGranted.mic = true;
+    savePermissionFlag('mic', true);
     showToast('Microphone enabled!', 'success');
   } catch (e) {
     showToast('Please allow Microphone in your browser site settings.', 'error');
   }
   const mic = await getPermissionState('microphone');
   const geo = await getPermissionState('geolocation');
+  state.permStatus = { mic, geo };
+  if (fromSettings) {
+    renderCurrentPage();
+    return;
+  }
   if (mic === 'granted' && geo === 'granted') closeModal();
   else openPermissionsModal(mic, geo);
 }
 
-async function requestGpsPermission() {
+async function requestGpsPermission(fromSettings = false) {
   state.permGranted = state.permGranted || { mic: false, geo: false };
   try {
     state.currentGps = await getCurrentGpsPosition();
     state.permGranted.geo = true;
+    savePermissionFlag('geo', true);
     showToast('Location GPS enabled!', 'success');
   } catch (e) {
     showToast('Please allow Location in your browser site settings.', 'error');
   }
   const mic = await getPermissionState('microphone');
   const geo = await getPermissionState('geolocation');
+  state.permStatus = { mic, geo };
+  if (fromSettings) {
+    renderCurrentPage();
+    return;
+  }
   if (mic === 'granted' && geo === 'granted') closeModal();
   else openPermissionsModal(mic, geo);
 }
 
-async function requestAllPermissions() {
-  await requestMicPermission();
+async function requestAllPermissions(fromSettings = false) {
+  const micBefore = await getPermissionState('microphone');
+  if (micBefore !== 'granted') {
+    await requestMicPermission(fromSettings);
+  }
   const geo = await getPermissionState('geolocation');
   if (geo !== 'granted') {
-    await requestGpsPermission();
+    await requestGpsPermission(fromSettings);
+  }
+}
+
+async function refreshSettingsPermissions() {
+  const inIframe = window.self !== window.top;
+  const mic = await getPermissionState('microphone');
+  const geo = await getPermissionState('geolocation');
+  state.permStatus = { mic: inIframe && mic === 'denied' ? 'granted' : mic, geo };
+  if (state.currentPage === 'settings' && state.settingsTab === 'permissions') {
+    renderCurrentPage();
   }
 }
 
@@ -1076,7 +1125,10 @@ async function syncFromBackend(notify = false, section = '') {
     }
 
     if (res.company !== undefined) state.company = res.company;
+    let usersChanged = false;
     if (res.users !== undefined) {
+      usersChanged = JSON.stringify(res.users.map(u => (u.lastActiveAt || '') + '|' + (u.activeSessionToken || ''))) !==
+        JSON.stringify(state.users.map(u => (u.lastActiveAt || '') + '|' + (u.activeSessionToken || '')));
       state.users = res.users.map(u => {
         if (u.id === state.user.id && !u.avatarUrl && state.user.avatarUrl) {
           return { ...u, avatarUrl: state.user.avatarUrl };
@@ -1141,7 +1193,7 @@ async function syncFromBackend(notify = false, section = '') {
     saveLocalCache();
     document.getElementById('sidebar-company-name').textContent = state.company ? state.company.name : 'My Company';
     updateBadges();
-    if (notify || state.currentPage !== 'chat' || section !== 'chat' || chatChanged) {
+    if (notify || state.currentPage !== 'chat' || section !== 'chat' || chatChanged || usersChanged) {
       renderCurrentPage();
     }
     if (notify) showToast(section && section !== 'dashboard' ? `Synced ${section}` : 'Synced with data store', 'success');
@@ -1273,7 +1325,23 @@ function renderCurrentPage() {
   const container = document.getElementById('page-container');
   switch (state.currentPage) {
     case 'dashboard': container.innerHTML = renderDashboard(); break;
-    case 'chat': container.innerHTML = renderChat(); scrollChatToBottom(); break;
+    case 'chat': {
+      const prevBox = document.getElementById('chat-messages-box');
+      const prevScrollTop = prevBox ? prevBox.scrollTop : null;
+      const wasNearBottom = prevBox ? (prevBox.scrollHeight - prevBox.scrollTop - prevBox.clientHeight) < 80 : true;
+      const sameRoom = state._lastRenderedRoomId === state.activeRoomId;
+      container.innerHTML = renderChat();
+      state._lastRenderedRoomId = state.activeRoomId;
+      if ((state._forceScrollBottom || !sameRoom || wasNearBottom) && !state.chatSelectMode) {
+        state._forceScrollBottom = false;
+        scrollChatToBottom(true);
+      } else {
+        const newBox = document.getElementById('chat-messages-box');
+        if (newBox && prevScrollTop !== null) newBox.scrollTop = prevScrollTop;
+        scrollChatToBottom(false);
+      }
+      break;
+    }
     case 'work': container.innerHTML = renderWork(); break;
     case 'approvals': container.innerHTML = renderApprovals(); break;
     case 'attendance': container.innerHTML = renderAttendance(); break;
@@ -1622,18 +1690,28 @@ function renderChat() {
     const peer = getRoomPeer(r);
     const msgs = state.messages.filter(m => m.roomId === r.id && canSeeMessage(m));
     const lastMsg = msgs[msgs.length - 1];
+    const unreadCount = msgs.filter(m => {
+      if (m.senderId === state.user.id || m.senderId === 'system') return false;
+      try {
+        const seen = JSON.parse(m.seenByJson || '[]');
+        return !seen.some(s => s.userId === state.user.id);
+      } catch (e) { return true; }
+    }).length;
     return `
       <button class="chat-room-btn ${r.id === state.activeRoomId ? 'active' : ''}" onclick="selectChatRoom('${r.id}')" style="padding:12px;">
         <div class="flex" style="min-width:0;flex:1;gap:12px;">
           ${peer ? renderAvatar(peer, 56, 20) : `<div class="avatar" style="width:52px;height:52px;font-size:18px;background:#e2e8f0;color:#475569;">${escapeHtml((r.name || '#')[0] === '#' ? '#' : (r.name || 'G')[0].toUpperCase())}</div>`}
           <div style="min-width:0;flex:1;">
-            <div style="font-weight:700;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(peer ? peer.name : r.name)}</div>
+            <div class="flex" style="gap:6px;min-width:0;">
+              <span style="font-weight:700;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(peer ? peer.name : r.name)}</span>
+              ${peer ? renderOnlineDot(peer) : ''}
+            </div>
             <div class="muted" style="font-size:13.5px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(getPreviewText(lastMsg))}</div>
           </div>
         </div>
         <div style="text-align:right;flex-shrink:0;margin-left:10px;">
           <div class="muted" style="font-size:12px;">${lastMsg ? formatTime(lastMsg.createdAt).split(',')[0] : ''}</div>
-          ${msgs.length ? `<span class="badge badge-blue" style="margin-top:4px;font-size:12px;padding:3px 9px;">${msgs.length}</span>` : ''}
+          ${unreadCount > 0 ? `<span class="badge" style="margin-top:4px;font-size:12px;padding:3px 9px;background:#2563eb;color:#fff;font-weight:700;">${unreadCount}</span>` : ''}
         </div>
       </button>
     `;
@@ -1671,7 +1749,7 @@ function renderChat() {
             <div class="chat-group-label">Company Users (${matchedUsers.length})</div>
             ${matchedUsers.length === 0 ? '<div class="muted" style="padding:4px 10px;">No users found</div>' : matchedUsers.map(u => `
               <button class="chat-room-btn" onclick="startDirectChatWithUser('${u.id}')" style="padding:12px;">
-                <span class="flex" style="gap:12px;">${renderAvatar(u, 48, 18)}<span style="font-size:16px;font-weight:600;">${escapeHtml(u.name)}</span></span>
+                <span class="flex" style="gap:12px;">${renderAvatar(u, 48, 18)}<span class="flex" style="gap:6px;"><span style="font-size:16px;font-weight:600;">${escapeHtml(u.name)}</span>${renderOnlineDot(u)}</span></span>
                 <span class="muted" style="font-size:13px;">${escapeHtml(u.role)}</span>
               </button>
             `).join('')}
@@ -1687,8 +1765,11 @@ function renderChat() {
             <div class="flex" ${activePeer ? `style="cursor:pointer;min-width:0;" onclick="openViewUserModal('${activePeer.id}')" title="Click to view user information"` : 'style="min-width:0;"'}>
               ${activePeer ? renderAvatar(activePeer, 34, 13) : ''}
               <div style="min-width:0;">
-                <strong style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${activeRoom ? escapeHtml(activePeer ? activePeer.name : activeRoom.name) : 'Select a chat'}</strong>
-                <div class="muted">${activeRoom ? escapeHtml(activeRoom.type.toUpperCase() + (activeRoom.department ? ' • ' + activeRoom.department : '')) : ''}</div>
+                <div class="flex" style="gap:6px;min-width:0;">
+                  <strong style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${activeRoom ? escapeHtml(activePeer ? activePeer.name : activeRoom.name) : 'Select a chat'}</strong>
+                  ${activePeer ? renderOnlineDot(activePeer) : ''}
+                </div>
+                <div class="muted">${activeRoom ? escapeHtml((activePeer ? (isUserOnline(activePeer) ? 'Online • ' : 'Offline • ') : '') + activeRoom.type.toUpperCase() + (activeRoom.department ? ' • ' + activeRoom.department : '')) : ''}</div>
               </div>
             </div>
           </div>
@@ -1825,6 +1906,8 @@ window.addEventListener('resize', updateVisualViewportHeight);
 function selectChatRoom(roomId) {
   state.activeRoomId = roomId;
   state.mobileChatOpen = true;
+  state._forceScrollBottom = true;
+  markCurrentRoomSeen();
   renderCurrentPage();
 }
 
@@ -1874,6 +1957,21 @@ async function startDirectChatWithUser(userId) {
   }
 }
 
+function isUserOnline(u) {
+  if (!u) return false;
+  if (state.user && u.id === state.user.id) return true;
+  if (u.lastActiveAt) {
+    const ms = new Date(u.lastActiveAt).getTime();
+    return !isNaN(ms) && (Date.now() - ms) <= 120000;
+  }
+  return Boolean(u.activeSessionToken);
+}
+
+function renderOnlineDot(u) {
+  if (!isUserOnline(u)) return '';
+  return `<span title="Online" style="display:inline-block;width:9px;height:9px;border-radius:50%;background:#2563eb;box-shadow:0 0 0 2px #dbeafe;flex-shrink:0;"></span>`;
+}
+
 function renderMessageSeenStatus(m, room) {
   let seen = [];
   try { seen = JSON.parse(m.seenByJson || '[]'); } catch (e) { seen = []; }
@@ -1910,6 +2008,19 @@ async function markCurrentRoomSeen() {
     }
   });
   saveLocalCache();
+  const totalUnread = state.messages.filter(m => {
+    if (m.senderId === state.user.id || m.senderId === 'system') return false;
+    try {
+      const seen = JSON.parse(m.seenByJson || '[]');
+      return !seen.some(s => s.userId === state.user.id);
+    } catch (e) { return true; }
+  }).length;
+  state.unreadChat = totalUnread;
+  const navBadge = document.getElementById('badge-chat');
+  if (navBadge) {
+    navBadge.textContent = totalUnread;
+    navBadge.classList.toggle('hidden', totalUnread === 0);
+  }
   try {
     await apiRequest('markMessagesSeen', {
       companyId: state.user.companyId,
@@ -1920,10 +2031,11 @@ async function markCurrentRoomSeen() {
   } catch (e) {}
 }
 
-function scrollChatToBottom() {
-  if (state.chatSelectMode) return;
-  const box = document.getElementById('chat-messages-box');
-  if (box) box.scrollTop = box.scrollHeight;
+function scrollChatToBottom(moveScroll = true) {
+  if (moveScroll && !state.chatSelectMode) {
+    const box = document.getElementById('chat-messages-box');
+    if (box) box.scrollTop = box.scrollHeight;
+  }
   markCurrentRoomSeen();
   document.querySelectorAll('audio[data-drive-url]').forEach(el => {
     const u = el.getAttribute('data-drive-url') || '';
@@ -2179,7 +2291,7 @@ function openForwardModal(overrideIds) {
         });
         return `
           <button type="button" class="chat-room-btn forward-target-item" data-name="${escapeHtml((u.name || '').toLowerCase())}" onclick="executeForwardToRoom('${dm ? dm.id : ''}', '${u.id}')" style="padding:10px 12px;border:1px solid var(--border);border-radius:10px;">
-            <span class="flex" style="gap:10px;">${renderAvatar(u, 36, 14)}<strong>${escapeHtml(u.name)}</strong></span>
+            <span class="flex" style="gap:10px;">${renderAvatar(u, 36, 14)}<strong>${escapeHtml(u.name)}</strong>${renderOnlineDot(u)}</span>
             <span class="btn btn-primary btn-sm">Send</span>
           </button>
         `;
@@ -3866,12 +3978,13 @@ async function submitJoinCompany(e) {
 function setSettingsTab(tab) {
   state.settingsTab = tab;
   renderCurrentPage();
+  if (tab === 'permissions') refreshSettingsPermissions();
 }
 
 function renderSettings() {
   const isAdmin = state.user.role === 'Admin';
   let activeTab = state.settingsTab || (isAdmin ? 'users' : 'profile');
-  if (!isAdmin && activeTab !== 'profile') activeTab = 'profile';
+  if (!isAdmin && activeTab !== 'profile' && activeTab !== 'permissions') activeTab = 'profile';
   const q = (state.userSearch || '').toLowerCase();
   const filteredUsers = state.users.filter(u =>
     !q ||
@@ -3971,6 +4084,52 @@ function renderSettings() {
             <button type="button" class="btn ${localStorage.getItem('sc_sidebar_side') === 'right' ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="setSidebarSide('right')">◨ Dock Right</button>
           </div>
         </div>
+      </div>
+    `;
+  } else if (activeTab === 'permissions') {
+    const saved = getSavedPermissions();
+    const ps = state.permStatus || {};
+    const micState = ps.mic || (saved.mic ? 'granted' : 'prompt');
+    const geoState = ps.geo || (saved.geo ? 'granted' : 'prompt');
+    const micOk = micState === 'granted';
+    const geoOk = geoState === 'granted';
+    contentHtml = `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-title">App Permissions</div>
+            <div class="muted">View or enable Microphone &amp; Location GPS permissions</div>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="refreshSettingsPermissions()">↻ Refresh Status</button>
+        </div>
+
+        <div class="card" style="background:var(--surface-alt);margin-bottom:10px;padding:12px;">
+          <div class="flex-between">
+            <div>
+              <strong>🎤 Microphone (Voice Chat)</strong>
+              <div class="muted">${micOk ? 'Ready to record voice' : micState === 'denied' ? 'Blocked in browser settings' : 'Permission needed'}</div>
+            </div>
+            ${micOk
+              ? '<span class="badge badge-green">✓ Enabled</span>'
+              : `<button type="button" class="btn btn-primary btn-sm" onclick="requestMicPermission(true)">Enable</button>`}
+          </div>
+        </div>
+
+        <div class="card" style="background:var(--surface-alt);margin-bottom:14px;padding:12px;">
+          <div class="flex-between">
+            <div>
+              <strong>📍 Location (GPS Attendance)</strong>
+              <div class="muted">${geoOk ? 'Ready for Check-In/Out' : geoState === 'denied' ? 'Blocked in browser settings' : 'Permission needed'}</div>
+            </div>
+            ${geoOk
+              ? '<span class="badge badge-green">✓ Enabled</span>'
+              : `<button type="button" class="btn btn-primary btn-sm" onclick="requestGpsPermission(true)">Enable</button>`}
+          </div>
+        </div>
+
+        ${(!micOk || !geoOk)
+          ? `<button type="button" class="btn btn-success btn-sm" onclick="requestAllPermissions(true)">Enable All Automatically</button>`
+          : `<span class="badge badge-green">✓ All permissions enabled — popup will not ask again</span>`}
       </div>
     `;
   } else if (activeTab === 'attendance' && isAdmin) {
@@ -4116,6 +4275,9 @@ function renderSettings() {
         ` : ''}
         <button type="button" class="settings-menu-btn ${activeTab === 'profile' ? 'active' : ''}" onclick="setSettingsTab('profile')">
           <span>👤</span><span>My Profile &amp; Layout</span>
+        </button>
+        <button type="button" class="settings-menu-btn ${activeTab === 'permissions' ? 'active' : ''}" onclick="setSettingsTab('permissions')">
+          <span>🔐</span><span>App Permissions</span>
         </button>
         ${isAdmin ? `
         <button type="button" class="settings-menu-btn ${activeTab === 'attendance' ? 'active' : ''}" onclick="setSettingsTab('attendance')">
