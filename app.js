@@ -1211,6 +1211,7 @@ function handleTopbarAction() {
 }
 
 function renderCurrentPage() {
+  document.body.classList.toggle('mobile-chat-fullscreen', state.currentPage === 'chat' && Boolean(state.mobileChatOpen));
   const container = document.getElementById('page-container');
   switch (state.currentPage) {
     case 'dashboard': container.innerHTML = renderDashboard(); break;
@@ -1674,23 +1675,70 @@ function renderChat() {
           ).join('')}
         </div>
         <form class="chat-input-bar" onsubmit="handleSendMessage(event)">
-          <button type="button" class="chat-tool-btn" onclick="toggleEmojiPicker()" title="Emotions / Emoji">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>
-          </button>
-          <button type="button" class="chat-tool-btn" onclick="document.getElementById('chat-media-input').click()" title="Send Image or Video">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-5-5L5 20"/></svg>
-          </button>
+          <div id="chat-tools-group" class="flex" style="gap:6px;">
+            <button type="button" class="chat-tool-btn" onclick="toggleEmojiPicker()" title="Emotions / Emoji">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>
+            </button>
+            <button type="button" class="chat-tool-btn" onclick="document.getElementById('chat-media-input').click()" title="Send Image or Video">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-5-5L5 20"/></svg>
+            </button>
+            <button type="button" id="chat-voice-btn" class="chat-tool-btn" onclick="toggleVoiceRecording()" title="Send Voice Message">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><line x1="12" y1="18" x2="12" y2="21"/><line x1="9" y1="21" x2="15" y2="21"/></svg>
+            </button>
+          </div>
           <input type="file" id="chat-media-input" accept="image/*,video/*" class="hidden" onchange="handleChatMediaSelect(event)" />
-          <button type="button" id="chat-voice-btn" class="chat-tool-btn" onclick="toggleVoiceRecording()" title="Send Voice Message">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><line x1="12" y1="18" x2="12" y2="21"/><line x1="9" y1="21" x2="15" y2="21"/></svg>
+          <button type="button" id="chat-tools-expand-btn" class="chat-tool-btn hidden" onclick="expandChatTools()" title="Show Tools" style="font-weight:700;font-size:16px;">&gt;</button>
+          <input type="text" id="chat-message-input" placeholder="Write a message..." onfocus="onChatInputFocus()" oninput="onChatInputChange()" onblur="onChatInputBlur()" />
+          <button type="submit" id="chat-send-btn" class="btn btn-primary hidden" title="Send" style="border-radius:50%;width:36px;height:36px;padding:0;flex-shrink:0;">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
           </button>
-          <input type="text" id="chat-message-input" placeholder="Write a message..." />
-          <button type="submit" class="btn btn-primary">Send</button>
         </form>
       </div>
     </div>
   `;
 }
+
+function onChatInputFocus() {
+  document.getElementById('chat-tools-group')?.classList.add('hidden');
+  document.getElementById('chat-tools-expand-btn')?.classList.remove('hidden');
+  setTimeout(() => { updateVisualViewportHeight(); scrollChatToBottom(); }, 120);
+}
+
+function onChatInputChange() {
+  const inp = document.getElementById('chat-message-input');
+  const sendBtn = document.getElementById('chat-send-btn');
+  if (inp && sendBtn) {
+    sendBtn.classList.toggle('hidden', inp.value.trim().length === 0);
+  }
+}
+
+function onChatInputBlur() {
+  setTimeout(() => {
+    const inp = document.getElementById('chat-message-input');
+    if (inp && inp.value.trim().length === 0 && document.activeElement !== inp) {
+      expandChatTools();
+    }
+  }, 150);
+}
+
+function expandChatTools() {
+  document.getElementById('chat-tools-group')?.classList.remove('hidden');
+  document.getElementById('chat-tools-expand-btn')?.classList.add('hidden');
+}
+
+function updateVisualViewportHeight() {
+  const h = window.visualViewport ? window.visualViewport.height : window.innerHeight;
+  document.documentElement.style.setProperty('--vvh', h + 'px');
+  if (document.body.classList.contains('mobile-chat-fullscreen')) {
+    window.scrollTo(0, 0);
+  }
+}
+
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', updateVisualViewportHeight);
+  window.visualViewport.addEventListener('scroll', updateVisualViewportHeight);
+}
+window.addEventListener('resize', updateVisualViewportHeight);
 
 function selectChatRoom(roomId) {
   state.activeRoomId = roomId;
@@ -1865,6 +1913,7 @@ function insertChatEmoji(emoji) {
   const input = document.getElementById('chat-message-input');
   if (!input) return;
   input.value += emoji;
+  onChatInputChange();
   input.focus();
   const pop = document.getElementById('chat-emoji-popover');
   if (pop) pop.classList.add('hidden');

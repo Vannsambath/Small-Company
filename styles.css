@@ -347,6 +347,11 @@ tr:hover td { background: #fafbfd; }
   .chat-main { display: none; }
   .chat-layout.mobile-chat-open .chat-sidebar { display: none; }
   .chat-layout.mobile-chat-open .chat-main { display: flex; }
+  body.mobile-chat-fullscreen { overflow: hidden; height: var(--vvh, 100dvh); }
+  body.mobile-chat-fullscreen .topbar { display: none; }
+  body.mobile-chat-fullscreen .page-container { padding: 0; height: var(--vvh, 100dvh); overflow: hidden; }
+  .chat-layout.mobile-chat-open { position: fixed; top: 0; left: 0; right: 0; height: var(--vvh, 100dvh); min-height: 0; z-index: 40; border: none; border-radius: 0; }
+  .chat-messages { -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
   .mobile-chat-back { display: inline-flex; padding: 4px 8px; font-size: 16px; font-weight: 700; }
   .msg-bubble { max-width: 88%; }
   .modal { max-width: 96vw; }
