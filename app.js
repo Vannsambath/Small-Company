@@ -1,0 +1,4196 @@
+/**
+ * Small Company ERP & Operations Web App
+ * Supports:
+ *  1. Live Google Sheets backend via Google Apps Script Web App URL (or google.script.run)
+ *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
+ */
+
+const DEFAULT_SHEET_URL = 'https://script.google.com/macros/s/AKfycbyO6q3Fdm6kZ3ot23udem_y5jMmKvm_2-58eynnyyVHHmCSckmgQqLufpdeKVZD7fV6/exec';
+
+const STORAGE_KEYS = {
+  SHEET_URL: 'sc_gas_web_app_url',
+  DRIVE_FOLDER: 'sc_drive_folder_id',
+  SESSION: 'sc_session_user',
+  DEMO_DB: 'sc_demo_database_v1'
+};
+
+const DEPARTMENTS = ['General', 'Sales', 'Finance', 'Warehouse', 'Logistics', 'Delivery', 'Operations'];
+const ROLES = ['Admin', 'Sales', 'Accountant', 'Warehouse', 'Logistics', 'Delivery', 'Staff'];
+
+const ORDER_STAGES = [
+  { key: 'SaleStart', label: '1. Sale Start' },
+  { key: 'AccountCheck', label: '2. Account Check' },
+  { key: 'WarehouseCheck', label: '3. Warehouse Stock' },
+  { key: 'LogisticsRoute', label: '4. Logistics Route' },
+  { key: 'DeliveryStart', label: '5. Delivery Start' },
+  { key: 'POD', label: '6. POD' },
+  { key: 'Completed', label: 'Delivered' }
+];
+
+let state = {
+  sheetUrl: localStorage.getItem(STORAGE_KEYS.SHEET_URL) !== null ? localStorage.getItem(STORAGE_KEYS.SHEET_URL) : DEFAULT_SHEET_URL,
+  driveFolderId: localStorage.getItem(STORAGE_KEYS.DRIVE_FOLDER) || '',
+  user: null,
+  company: null,
+  users: [],
+  invites: [],
+  chatRooms: [],
+  messages: [],
+  tasks: [],
+  approvals: [],
+  products: [],
+  stockMovements: [],
+  saleOrders: [],
+  deliveries: [],
+  attendance: [],
+  attendanceSettings: null,
+  currentPage: 'dashboard',
+  activeRoomId: null,
+  workFilter: 'All',
+  approvalFilter: 'Pending',
+  orderFilter: 'All'
+};
+
+// ==========================================
+// INITIALIZATION & DEMO SEED
+// ==========================================
+
+function initApp() {
+  seedDemoDatabaseIfEmpty();
+  updateSyncIndicators();
+
+  const savedUser = localStorage.getItem(STORAGE_KEYS.SESSION);
+  if (savedUser) {
+    try {
+      state.user = JSON.parse(savedUser);
+      enterApp();
+      return;
+    } catch (e) {
+      localStorage.removeItem(STORAGE_KEYS.SESSION);
+    }
+  }
+  showAuthView();
+}
+
+function seedDemoDatabaseIfEmpty() {
+  if (localStorage.getItem(STORAGE_KEYS.DEMO_DB)) return;
+  const now = new Date().toISOString();
+  const compId = 'comp_demo1';
+  const db = {
+    Companies: [
+      { id: compId, name: 'Sunrise Trading Co., Ltd', ownerEmail: 'admin@gmail.com', createdAt: now }
+    ],
+    Users: [
+      { id: 'usr_1', email: 'admin@gmail.com', passwordHash: '123456', name: 'Vann Admin', companyId: compId, role: 'Admin', department: 'Operations', status: 'Active', createdAt: now },
+      { id: 'usr_2', email: 'sales@gmail.com', passwordHash: '123456', name: 'Sokha Sales', companyId: compId, role: 'Sales', department: 'Sales', status: 'Active', createdAt: now },
+      { id: 'usr_3', email: 'account@gmail.com', passwordHash: '123456', name: 'Dara Finance', companyId: compId, role: 'Accountant', department: 'Finance', status: 'Active', createdAt: now },
+      { id: 'usr_4', email: 'warehouse@gmail.com', passwordHash: '123456', name: 'Bora Warehouse', companyId: compId, role: 'Warehouse', department: 'Warehouse', status: 'Active', createdAt: now },
+      { id: 'usr_5', email: 'driver@gmail.com', passwordHash: '123456', name: 'Rith Delivery', companyId: compId, role: 'Delivery', department: 'Delivery', status: 'Active', createdAt: now }
+    ],
+    Invites: [
+      { id: 'inv_1', companyId: compId, companyName: 'Sunrise Trading Co., Ltd', email: 'newstaff@gmail.com', role: 'Staff', department: 'Sales', token: 'INV-DEMO99', invitedBy: 'Vann Admin', status: 'Pending', createdAt: now }
+    ],
+    ChatRooms: [
+      { id: 'room_gen', companyId: compId, name: '#general', type: 'department', department: 'General', membersJson: '[]', createdBy: 'Vann Admin', createdAt: now },
+      { id: 'room_sales', companyId: compId, name: '#sales', type: 'department', department: 'Sales', membersJson: '[]', createdBy: 'Vann Admin', createdAt: now },
+      { id: 'room_wh', companyId: compId, name: '#warehouse', type: 'department', department: 'Warehouse', membersJson: '[]', createdBy: 'Vann Admin', createdAt: now },
+      { id: 'room_log', companyId: compId, name: '#logistics', type: 'department', department: 'Logistics', membersJson: '[]', createdBy: 'Vann Admin', createdAt: now },
+      { id: 'room_grp1', companyId: compId, name: 'Daily Dispatch Team', type: 'group', department: '', membersJson: '["usr_1","usr_4","usr_5"]', createdBy: 'Vann Admin', createdAt: now },
+      { id: 'room_dm1', companyId: compId, name: 'Sokha Sales', type: 'personal', department: '', membersJson: '["usr_1","usr_2"]', createdBy: 'Vann Admin', createdAt: now }
+    ],
+    Messages: [
+      { id: 'msg_1', companyId: compId, roomId: 'room_gen', senderId: 'usr_1', senderName: 'Vann Admin', senderRole: 'Admin', text: 'Welcome to Sunrise Trading workspace! All modules sync with Google Sheets.', createdAt: now },
+      { id: 'msg_2', companyId: compId, roomId: 'room_sales', senderId: 'usr_2', senderName: 'Sokha Sales', senderRole: 'Sales', text: 'New order SO-10421 submitted for Account Check.', createdAt: now },
+      { id: 'msg_3', companyId: compId, roomId: 'room_dm1', senderId: 'usr_2', senderName: 'Sokha Sales', senderRole: 'Sales', text: 'Hi Admin, can you approve the client discount request?', createdAt: now }
+    ],
+    Tasks: [
+      { id: 'tsk_1', companyId: compId, title: 'Verify Q4 Warehouse Stock Count', description: 'Cycle count for Electronics category', assigneeId: 'usr_4', assigneeName: 'Bora Warehouse', department: 'Warehouse', priority: 'High', status: 'Pending', dueDate: '2026-12-30', createdBy: 'Vann Admin', createdAt: now },
+      { id: 'tsk_2', companyId: compId, title: 'Follow up Phnom Penh South Route', description: 'Confirm morning delivery window with driver', assigneeId: 'usr_5', assigneeName: 'Rith Delivery', department: 'Delivery', priority: 'Medium', status: 'In Progress', dueDate: '2026-12-28', createdBy: 'Vann Admin', createdAt: now },
+      { id: 'tsk_3', companyId: compId, title: 'Reconcile December Invoices', description: 'Match bank transfers with Sale Orders', assigneeId: 'usr_3', assigneeName: 'Dara Finance', department: 'Finance', priority: 'Urgent', status: 'Pending', dueDate: '2026-12-29', createdBy: 'Vann Admin', createdAt: now }
+    ],
+    Approvals: [
+      { id: 'apr_1', companyId: compId, type: 'Purchase', title: 'Restock Thermal Printers (20 units)', amount: 1800, description: 'Low stock alert triggered on SKU-PRT01', requesterId: 'usr_4', requesterName: 'Bora Warehouse', approverId: 'usr_1', approverName: 'Vann Admin', status: 'Pending', comment: '', createdAt: now, updatedAt: now },
+      { id: 'apr_2', companyId: compId, type: 'Expense', title: 'Delivery Van Fuel Top-up', amount: 120, description: 'Weekly route fuel allowance', requesterId: 'usr_5', requesterName: 'Rith Delivery', approverId: 'usr_3', approverName: 'Dara Finance', status: 'Approved', comment: 'Approved per weekly budget', createdAt: now, updatedAt: now }
+    ],
+    Products: [
+      { id: 'prd_1', companyId: compId, sku: 'SKU-LAP01', name: 'Business Laptop 14"', category: 'Electronics', unit: 'pcs', price: 750, cost: 610, stock: 18, reorderLevel: 5, status: 'Active', updatedAt: now },
+      { id: 'prd_2', companyId: compId, sku: 'SKU-PRT01', name: 'Thermal Receipt Printer', category: 'Hardware', unit: 'pcs', price: 120, cost: 85, stock: 3, reorderLevel: 8, status: 'Active', updatedAt: now },
+      { id: 'prd_3', companyId: compId, sku: 'SKU-SCN02', name: 'Wireless Barcode Scanner', category: 'Hardware', unit: 'pcs', price: 65, cost: 42, stock: 25, reorderLevel: 6, status: 'Active', updatedAt: now },
+      { id: 'prd_4', companyId: compId, sku: 'SKU-PAP10', name: 'Thermal Paper Roll (Box 50)', category: 'Supplies', unit: 'box', price: 32, cost: 20, stock: 40, reorderLevel: 10, status: 'Active', updatedAt: now }
+    ],
+    StockMovements: [
+      { id: 'stk_1', companyId: compId, productId: 'prd_1', productName: 'Business Laptop 14"', type: 'IN', qty: 20, previousStock: 0, newStock: 20, reason: 'Opening Stock', referenceId: 'INIT', actorName: 'Bora Warehouse', createdAt: now },
+      { id: 'stk_2', companyId: compId, productId: 'prd_1', productName: 'Business Laptop 14"', type: 'OUT', qty: 2, previousStock: 20, newStock: 18, reason: 'Sale Order SO-10420', referenceId: 'ord_1', actorName: 'Bora Warehouse', createdAt: now }
+    ],
+    SaleOrders: [
+      {
+        id: 'ord_1', companyId: compId, orderNo: 'SO-10420',
+        customerName: 'Kampuchea Mart', customerPhone: '012 889 900', customerAddress: 'St. 271, Phnom Penh',
+        itemsJson: JSON.stringify([{ productId: 'prd_1', name: 'Business Laptop 14"', qty: 2, price: 750 }]),
+        totalAmount: 1500, stage: 'DeliveryStart',
+        stageHistoryJson: JSON.stringify([
+          { stage: 'SaleStart', actor: 'Sokha Sales', note: 'Order created', at: now },
+          { stage: 'AccountCheck', actor: 'Dara Finance', note: 'Payment verified', at: now },
+          { stage: 'WarehouseCheck', actor: 'Bora Warehouse', note: 'Stock reserved & deducted', at: now },
+          { stage: 'LogisticsRoute', actor: 'Vann Admin', note: 'Route A - Van 02', at: now }
+        ]),
+        routeInfo: 'Route A — Phnom Penh Center (Van 02)', driverId: 'usr_5', driverName: 'Rith Delivery',
+        podJson: '{}', createdBy: 'Sokha Sales', createdAt: now, updatedAt: now
+      },
+      {
+        id: 'ord_2', companyId: compId, orderNo: 'SO-10421',
+        customerName: 'Bayon Cafe Group', customerPhone: '098 554 321', customerAddress: 'BKK1, Street 63',
+        itemsJson: JSON.stringify([
+          { productId: 'prd_2', name: 'Thermal Receipt Printer', qty: 2, price: 120 },
+          { productId: 'prd_4', name: 'Thermal Paper Roll (Box 50)', qty: 3, price: 32 }
+        ]),
+        totalAmount: 336, stage: 'AccountCheck',
+        stageHistoryJson: JSON.stringify([
+          { stage: 'SaleStart', actor: 'Sokha Sales', note: 'New cafe POS order', at: now }
+        ]),
+        routeInfo: '', driverId: '', driverName: '',
+        podJson: '{}', createdBy: 'Sokha Sales', createdAt: now, updatedAt: now
+      }
+    ],
+    Deliveries: [
+      {
+        id: 'del_1', companyId: compId, orderId: 'ord_1', orderNo: 'SO-10420',
+        customerName: 'Kampuchea Mart', customerPhone: '012 889 900', customerAddress: 'St. 271, Phnom Penh',
+        routeInfo: 'Route A — Phnom Penh Center (Van 02)', driverId: 'usr_5', driverName: 'Rith Delivery',
+        status: 'Assigned', startedAt: '', completedAt: '', podRecipient: '', podNotes: '', podSignature: '', updatedAt: now
+      }
+    ],
+    PasswordResets: []
+  };
+  localStorage.setItem(STORAGE_KEYS.DEMO_DB, JSON.stringify(db));
+}
+
+function getDemoDb() {
+  return JSON.parse(localStorage.getItem(STORAGE_KEYS.DEMO_DB) || '{}');
+}
+
+function saveDemoDb(db) {
+  localStorage.setItem(STORAGE_KEYS.DEMO_DB, JSON.stringify(db));
+}
+
+// ==========================================
+// API BRIDGE (GOOGLE APPS SCRIPT + DEMO MODE)
+// ==========================================
+
+async function apiRequest(action, payload = {}) {
+  // 1. If hosted directly inside Google Apps Script HtmlService
+  if (typeof google !== 'undefined' && google.script && google.script.run) {
+    return new Promise((resolve, reject) => {
+      google.script.run
+        .withSuccessHandler(resolve)
+        .withFailureHandler(err => reject(new Error(err.message || 'Apps Script error')))
+        .apiCall(action, payload);
+    });
+  }
+
+  // 2. If user configured a deployed Google Apps Script Web App URL
+  if (state.sheetUrl) {
+    const res = await fetch(state.sheetUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action, ...payload })
+    });
+    const data = await res.json();
+    return data;
+  }
+
+  // 3. Local Demo Mode (localStorage)
+  return demoApiHandler(action, payload);
+}
+
+function demoApiHandler(action, data) {
+  const db = getDemoDb();
+  const now = new Date().toISOString();
+  const genId = (p) => p + '_' + Math.random().toString(36).slice(2, 9);
+
+  switch (action) {
+    case 'login': {
+      const email = (data.email || '').trim().toLowerCase();
+      const user = (db.Users || []).find(u => u.email.toLowerCase() === email && u.passwordHash === data.password);
+      if (!user) return { ok: false, error: 'Invalid Gmail or password.' };
+      const sessionToken = data.sessionToken || genId('ses');
+      user.activeSessionToken = sessionToken;
+      user.activeDevice = data.deviceInfo || 'Web Browser';
+      if (user.companyId) {
+        const rooms = (db.ChatRooms || []).filter(r => r.companyId === user.companyId);
+        const generalRoom = rooms.find(r => r.department === 'General' || r.name === '#general') || rooms[0];
+        if (generalRoom) {
+          db.Messages.push({
+            id: genId('msg'),
+            companyId: user.companyId,
+            roomId: generalRoom.id,
+            senderId: 'system',
+            senderName: 'System Security',
+            senderRole: 'Login Alert',
+            text: `🔐 ${user.name} (${getStaffId(user)} • ${user.role} / ${user.department}) logged in from ${user.activeDevice}`,
+            createdAt: now
+          });
+        }
+      }
+      saveDemoDb(db);
+      const safe = { ...user }; delete safe.passwordHash;
+      safe.sessionToken = sessionToken;
+      return { ok: true, user: safe };
+    }
+    case 'sendRegisterCode': {
+      const email = (data.email || '').trim().toLowerCase();
+      if (!email.endsWith('@gmail.com')) return { ok: false, error: 'Please enter a valid @gmail.com address.' };
+      if ((db.Users || []).some(u => u.email.toLowerCase() === email)) return { ok: false, error: 'Gmail already registered.' };
+      const code = String(Math.floor(100000 + Math.random() * 900000));
+      db.EmailVerifications = db.EmailVerifications || [];
+      db.EmailVerifications.push({ email, code, expiresAt: new Date(Date.now() + 900000).toISOString(), used: 'false' });
+      saveDemoDb(db);
+      return { ok: true, message: `Demo Confirmation Code: ${code} (In live mode, sent to ${email})` };
+    }
+    case 'register': {
+      const email = (data.email || '').trim().toLowerCase();
+      if (!email.endsWith('@gmail.com')) return { ok: false, error: 'Please register with a valid @gmail.com address.' };
+      if ((db.Users || []).some(u => u.email.toLowerCase() === email)) return { ok: false, error: 'Gmail already registered.' };
+      const verifyCode = String(data.verifyCode || '').trim();
+      const match = [...(db.EmailVerifications || [])].reverse().find(v => v.email === email && v.code === verifyCode && v.used !== 'true');
+      if (!match) return { ok: false, error: 'Invalid or expired Gmail confirmation code. Click "Send Code" first.' };
+      match.used = 'true';
+      let companyId = '';
+      let role = 'Staff';
+      let department = 'General';
+      if (data.inviteToken) {
+        const inv = (db.Invites || []).find(i => i.token === data.inviteToken.trim().toUpperCase() && i.status === 'Pending');
+        if (!inv) return { ok: false, error: 'Invalid or already used invite code.' };
+        if (inv.expiresAt && now > inv.expiresAt) {
+          inv.status = 'Expired';
+          saveDemoDb(db);
+          return { ok: false, error: 'Invite code has expired.' };
+        }
+        companyId = inv.companyId;
+        role = 'Staff';
+        department = inv.department || 'Operations';
+        inv.status = 'Accepted';
+      } else if (data.companyName) {
+        companyId = genId('comp');
+        role = 'Admin';
+        department = 'Operations';
+        db.Companies.push({ id: companyId, name: data.companyName, ownerEmail: email, createdAt: now });
+        ['General', 'Sales', 'Finance', 'Warehouse', 'Logistics', 'Delivery'].forEach(d => {
+          db.ChatRooms.push({ id: genId('room'), companyId, name: '#' + d.toLowerCase(), type: 'department', department: d, membersJson: '[]', createdBy: data.name, createdAt: now });
+        });
+      }
+      const sessionToken = data.sessionToken || genId('ses');
+      const user = {
+        id: genId('usr'), email, passwordHash: data.password, name: data.name,
+        companyId, role, department, status: 'Active',
+        activeSessionToken: sessionToken, activeDevice: data.deviceInfo || 'Web Browser',
+        createdAt: now
+      };
+      db.Users.push(user);
+      saveDemoDb(db);
+      const safe = { ...user }; delete safe.passwordHash;
+      safe.sessionToken = sessionToken;
+      return { ok: true, user: safe };
+    }
+    case 'createCompany': {
+      const name = (data.companyName || '').trim();
+      if (!name) return { ok: false, error: 'Company name is required.' };
+      const user = db.Users.find(u => u.id === data.userId);
+      if (!user) return { ok: false, error: 'User not found.' };
+      const companyId = genId('comp');
+      const company = { id: companyId, name, ownerEmail: user.email, createdAt: now };
+      db.Companies.push(company);
+      ['General', 'Sales', 'Finance', 'Warehouse', 'Logistics', 'Delivery'].forEach(d => {
+        db.ChatRooms.push({ id: genId('room'), companyId, name: '#' + d.toLowerCase(), type: 'department', department: d, membersJson: '[]', createdBy: user.name, createdAt: now });
+      });
+      user.companyId = companyId;
+      user.role = 'Admin';
+      user.department = 'Operations';
+      saveDemoDb(db);
+      const safe = { ...user }; delete safe.passwordHash;
+      return { ok: true, company, user: safe };
+    }
+    case 'forgotPassword': {
+      const email = (data.email || '').trim().toLowerCase();
+      const user = (db.Users || []).find(u => u.email.toLowerCase() === email);
+      if (!user) return { ok: false, error: 'No account found with that Gmail.' };
+      const code = String(Math.floor(100000 + Math.random() * 900000));
+      db.PasswordResets.push({ email, code, expiresAt: new Date(Date.now() + 900000).toISOString(), used: 'false' });
+      saveDemoDb(db);
+      return { ok: true, message: `Demo Reset Code: ${code} (In live Google Sheet mode, this is emailed via Gmail)` };
+    }
+    case 'resetPassword': {
+      const email = (data.email || '').trim().toLowerCase();
+      const match = [...(db.PasswordResets || [])].reverse().find(r => r.email === email && r.code === data.code && r.used !== 'true');
+      if (!match) return { ok: false, error: 'Invalid or expired reset code.' };
+      match.used = 'true';
+      const user = db.Users.find(u => u.email.toLowerCase() === email);
+      user.passwordHash = data.newPassword;
+      saveDemoDb(db);
+      return { ok: true, message: 'Password updated!' };
+    }
+    case 'checkSession': {
+      const u = (db.Users || []).find(x => x.id === data.userId);
+      if (u && data.sessionToken && u.activeSessionToken && u.activeSessionToken !== data.sessionToken) {
+        return { ok: false, sessionExpired: true, error: `Logged out: your account signed in on another device (${u.activeDevice || 'another device'}).` };
+      }
+      return { ok: true };
+    }
+    case 'getSectionState': {
+      const u = (db.Users || []).find(x => x.id === data.userId);
+      if (u && data.sessionToken && u.activeSessionToken && u.activeSessionToken !== data.sessionToken) {
+        return { ok: false, sessionExpired: true, error: `Logged out: your account signed in on another device (${u.activeDevice || 'another device'}).` };
+      }
+      const cid = data.companyId;
+      const filt = (arr) => (arr || []).filter(x => x.companyId === cid);
+      const sec = data.section;
+      const out = { ok: true, section: sec };
+      if (sec === 'chat') { out.chatRooms = filt(db.ChatRooms); out.messages = filt(db.Messages); out.users = filt(db.Users).map(({ passwordHash, ...x }) => x); }
+      else if (sec === 'work') { out.tasks = filt(db.Tasks); }
+      else if (sec === 'approvals') { out.approvals = filt(db.Approvals); }
+      else if (sec === 'attendance') {
+        out.attendance = filt(db.Attendance);
+        out.attendanceSettings = (db.AttendanceSettings || []).find(s => s.companyId === cid) || null;
+        out.approvals = filt(db.Approvals);
+        out.users = filt(db.Users).map(({ passwordHash, ...x }) => x);
+      }
+      else if (sec === 'sale-orders') { out.saleOrders = filt(db.SaleOrders); out.products = filt(db.Products); out.users = filt(db.Users).map(({ passwordHash, ...x }) => x); }
+      else if (sec === 'products') { out.products = filt(db.Products); }
+      else if (sec === 'stock') { out.products = filt(db.Products); out.stockMovements = filt(db.StockMovements); }
+      else if (sec === 'delivery') { out.deliveries = filt(db.Deliveries); out.saleOrders = filt(db.SaleOrders); }
+      else if (sec === 'company' || sec === 'settings') {
+        out.company = (db.Companies || []).find(c => c.id === cid) || null;
+        out.users = filt(db.Users).map(({ passwordHash, ...x }) => x);
+        out.invites = filt(db.Invites);
+        out.attendanceSettings = (db.AttendanceSettings || []).find(s => s.companyId === cid) || null;
+      } else {
+        return demoApiHandler('getCompanyState', data);
+      }
+      return out;
+    }
+    case 'getCompanyState': {
+      const u = (db.Users || []).find(x => x.id === data.userId);
+      if (u && data.sessionToken && u.activeSessionToken && u.activeSessionToken !== data.sessionToken) {
+        return { ok: false, sessionExpired: true, error: `Logged out: your account signed in on another device (${u.activeDevice || 'another device'}).` };
+      }
+      const cid = data.companyId;
+      const filt = (arr) => (arr || []).filter(x => x.companyId === cid);
+      return {
+        ok: true,
+        company: (db.Companies || []).find(c => c.id === cid) || null,
+        users: filt(db.Users).map(({ passwordHash, ...u }) => u),
+        invites: filt(db.Invites),
+        chatRooms: filt(db.ChatRooms),
+        messages: filt(db.Messages),
+        tasks: filt(db.Tasks),
+        approvals: filt(db.Approvals),
+        products: filt(db.Products),
+        stockMovements: filt(db.StockMovements),
+        saleOrders: filt(db.SaleOrders),
+        deliveries: filt(db.Deliveries),
+        attendance: filt(db.Attendance),
+        attendanceSettings: (db.AttendanceSettings || []).find(s => s.companyId === cid) || null
+      };
+    }
+    case 'checkInOut': {
+      db.Attendance = db.Attendance || [];
+      const today = data.date || new Date().toISOString().slice(0, 10);
+      let rec = db.Attendance.find(r => r.companyId === data.companyId && r.userId === data.userId && r.date === today);
+      if (data.mode === 'IN') {
+        if (rec && rec.checkInTime) return { ok: false, error: 'Already checked in today.' };
+        rec = {
+          id: genId('att'), companyId: data.companyId, userId: data.userId, userName: data.userName,
+          staffId: data.staffId, date: today, checkInTime: data.time || now,
+          checkInLat: data.lat || '', checkInLng: data.lng || '',
+          checkOutTime: '', checkOutLat: '', checkOutLng: '',
+          status: data.status || 'On Time', note: data.note || '', createdAt: now
+        };
+        db.Attendance.push(rec);
+      } else {
+        if (!rec) return { ok: false, error: 'Please check in first today.' };
+        if (rec.checkOutTime) return { ok: false, error: 'Already checked out today.' };
+        rec.checkOutTime = data.time || now;
+        rec.checkOutLat = data.lat || '';
+        rec.checkOutLng = data.lng || '';
+      }
+      saveDemoDb(db);
+      return { ok: true, record: rec };
+    }
+    case 'saveAttendanceSettings': {
+      db.AttendanceSettings = db.AttendanceSettings || [];
+      const idx = db.AttendanceSettings.findIndex(s => s.companyId === data.companyId);
+      const obj = {
+        companyId: data.companyId, zoneLat: data.zoneLat || '', zoneLng: data.zoneLng || '',
+        zoneRadius: Number(data.zoneRadius || 100), workStart: data.workStart || '08:00',
+        workEnd: data.workEnd || '17:00', graceMinutes: Number(data.graceMinutes || 15),
+        workDaysJson: JSON.stringify(data.workDays || ['Mon','Tue','Wed','Thu','Fri']),
+        holidaysJson: JSON.stringify(data.holidays || []), updatedAt: now
+      };
+      if (idx >= 0) db.AttendanceSettings[idx] = obj;
+      else db.AttendanceSettings.push(obj);
+      saveDemoDb(db);
+      return { ok: true, settings: obj };
+    }
+    case 'createInvite': {
+      const codeOnly = Boolean(data.codeOnly);
+      const email = (data.email || '').trim().toLowerCase();
+      if (!codeOnly && (!email || !email.endsWith('@gmail.com'))) return { ok: false, error: 'Invite email must be @gmail.com.' };
+      const mins = Number(data.expiresMinutes || 0);
+      const expiresAt = mins > 0 ? new Date(Date.now() + mins * 60 * 1000).toISOString() : '';
+      const inv = {
+        id: genId('inv'), companyId: data.companyId, companyName: data.companyName,
+        email: codeOnly ? '' : email, role: 'Staff', department: data.department || 'Operations',
+        token: 'INV-' + Math.random().toString(36).slice(2, 8).toUpperCase(),
+        invitedBy: data.invitedBy, status: 'Pending', expiresAt, createdAt: now
+      };
+      db.Invites.push(inv);
+      saveDemoDb(db);
+      return { ok: true, invite: inv };
+    }
+    case 'acceptInvite': {
+      const inv = db.Invites.find(i => i.token === data.token.trim().toUpperCase() && i.status === 'Pending');
+      if (!inv) return { ok: false, error: 'Invite code not found or already used.' };
+      if (inv.expiresAt && now > inv.expiresAt) {
+        inv.status = 'Expired';
+        saveDemoDb(db);
+        return { ok: false, error: 'Invite code has expired.' };
+      }
+      const user = db.Users.find(u => u.id === data.userId);
+      user.companyId = inv.companyId;
+      user.role = 'Staff';
+      user.department = inv.department || 'Operations';
+      inv.status = 'Accepted';
+      saveDemoDb(db);
+      const safe = { ...user }; delete safe.passwordHash;
+      return { ok: true, user: safe };
+    }
+    case 'createChatRoom': {
+      const room = {
+        id: genId('room'), companyId: data.companyId, name: data.name, type: data.type,
+        department: data.department || '', membersJson: JSON.stringify(data.members || []),
+        createdBy: data.createdBy, createdAt: now
+      };
+      db.ChatRooms.push(room);
+      saveDemoDb(db);
+      return { ok: true, room };
+    }
+    case 'sendMessage': {
+      const msg = {
+        id: genId('msg'), companyId: data.companyId, roomId: data.roomId,
+        senderId: data.senderId, senderName: data.senderName, senderRole: data.senderRole,
+        text: data.text, createdAt: now
+      };
+      db.Messages.push(msg);
+      saveDemoDb(db);
+      return { ok: true, message: msg };
+    }
+    case 'createTask': {
+      const task = {
+        id: genId('tsk'), companyId: data.companyId, title: data.title, description: data.description,
+        assigneeId: data.assigneeId, assigneeName: data.assigneeName, department: data.department,
+        priority: data.priority, status: 'Pending', dueDate: data.dueDate, createdBy: data.createdBy, createdAt: now
+      };
+      db.Tasks.push(task);
+      saveDemoDb(db);
+      return { ok: true, task };
+    }
+    case 'updateTaskStatus': {
+      const t = db.Tasks.find(x => x.id === data.taskId);
+      if (t) t.status = data.status;
+      saveDemoDb(db);
+      return { ok: true, task: t };
+    }
+    case 'createApproval': {
+      const app = {
+        id: genId('apr'), companyId: data.companyId, type: data.type, title: data.title,
+        amount: Number(data.amount || 0), description: data.description,
+        requesterId: data.requesterId, requesterName: data.requesterName,
+        approverId: data.approverId, approverName: data.approverName,
+        status: 'Pending', comment: '', createdAt: now, updatedAt: now
+      };
+      db.Approvals.push(app);
+      saveDemoDb(db);
+      return { ok: true, approval: app };
+    }
+    case 'decideApproval': {
+      const a = db.Approvals.find(x => x.id === data.approvalId);
+      if (a) { a.status = data.decision; a.comment = data.comment || ''; a.updatedAt = now; }
+      saveDemoDb(db);
+      return { ok: true, approval: a };
+    }
+    case 'saveProduct': {
+      if (data.id) {
+        const p = db.Products.find(x => x.id === data.id);
+        Object.assign(p, { sku: data.sku, name: data.name, category: data.category, unit: data.unit, price: Number(data.price), cost: Number(data.cost), reorderLevel: Number(data.reorderLevel), status: data.status, updatedAt: now });
+        saveDemoDb(db);
+        return { ok: true, product: p };
+      }
+      const prod = {
+        id: genId('prd'), companyId: data.companyId, sku: data.sku, name: data.name,
+        category: data.category, unit: data.unit, price: Number(data.price), cost: Number(data.cost),
+        stock: Number(data.stock || 0), reorderLevel: Number(data.reorderLevel || 5), status: 'Active', updatedAt: now
+      };
+      db.Products.push(prod);
+      saveDemoDb(db);
+      return { ok: true, product: prod };
+    }
+    case 'recordStockMovement': {
+      const p = db.Products.find(x => x.id === data.productId);
+      if (!p) return { ok: false, error: 'Product not found' };
+      const prev = Number(p.stock);
+      const qty = Number(data.qty);
+      let next = prev;
+      if (data.type === 'IN') next = prev + qty;
+      else if (data.type === 'OUT') next = Math.max(0, prev - qty);
+      else if (data.type === 'ADJUST') next = qty;
+      p.stock = next; p.updatedAt = now;
+      const mv = {
+        id: genId('stk'), companyId: data.companyId, productId: p.id, productName: p.name,
+        type: data.type, qty, previousStock: prev, newStock: next, reason: data.reason,
+        referenceId: data.referenceId || '', actorName: data.actorName, createdAt: now
+      };
+      db.StockMovements.push(mv);
+      saveDemoDb(db);
+      return { ok: true, product: p, movement: mv };
+    }
+    case 'createSaleOrder': {
+      const items = data.items || [];
+      const total = items.reduce((s, i) => s + Number(i.qty) * Number(i.price), 0);
+      const order = {
+        id: genId('ord'), companyId: data.companyId, orderNo: 'SO-' + Math.floor(10000 + Math.random() * 90000),
+        customerName: data.customerName, customerPhone: data.customerPhone, customerAddress: data.customerAddress,
+        itemsJson: JSON.stringify(items), totalAmount: total, stage: 'AccountCheck',
+        stageHistoryJson: JSON.stringify([{ stage: 'SaleStart', actor: data.createdBy, note: 'Order created', at: now }]),
+        routeInfo: '', driverId: '', driverName: '', podJson: '{}',
+        createdBy: data.createdBy, createdAt: now, updatedAt: now
+      };
+      db.SaleOrders.push(order);
+      saveDemoDb(db);
+      return { ok: true, order };
+    }
+    case 'advanceSaleOrder': {
+      const o = db.SaleOrders.find(x => x.id === data.orderId);
+      if (!o) return { ok: false, error: 'Order not found' };
+      const hist = JSON.parse(o.stageHistoryJson || '[]');
+      hist.push({ stage: data.completedStage || o.stage, actor: data.actorName, note: data.note || '', at: now });
+      o.stage = data.nextStage;
+      o.stageHistoryJson = JSON.stringify(hist);
+      if (data.routeInfo) o.routeInfo = data.routeInfo;
+      if (data.driverId) o.driverId = data.driverId;
+      if (data.driverName) o.driverName = data.driverName;
+      if (data.pod) o.podJson = JSON.stringify(data.pod);
+      o.updatedAt = now;
+
+      if (data.completedStage === 'WarehouseCheck' && data.deductStock) {
+        const items = JSON.parse(o.itemsJson || '[]');
+        items.forEach(it => {
+          const p = db.Products.find(x => x.id === it.productId);
+          if (p) {
+            const prev = Number(p.stock);
+            p.stock = Math.max(0, prev - Number(it.qty));
+            db.StockMovements.push({
+              id: genId('stk'), companyId: o.companyId, productId: p.id, productName: p.name,
+              type: 'OUT', qty: it.qty, previousStock: prev, newStock: p.stock,
+              reason: `Sale Order ${o.orderNo}`, referenceId: o.id, actorName: data.actorName, createdAt: now
+            });
+          }
+        });
+      }
+
+      if (['DeliveryStart', 'POD', 'Completed'].includes(o.stage)) {
+        let del = db.Deliveries.find(d => d.orderId === o.id);
+        const statusMap = { DeliveryStart: 'Assigned', POD: 'In Transit', Completed: 'Delivered' };
+        if (del) {
+          del.routeInfo = o.routeInfo; del.driverId = o.driverId; del.driverName = o.driverName;
+          del.status = statusMap[o.stage];
+          if (o.stage === 'POD' && !del.startedAt) del.startedAt = now;
+          if (o.stage === 'Completed' && data.pod) {
+            del.completedAt = now;
+            del.podRecipient = data.pod.recipient || '';
+            del.podNotes = data.pod.notes || '';
+            del.podSignature = data.pod.signature || '';
+          }
+          del.updatedAt = now;
+        } else {
+          db.Deliveries.push({
+            id: genId('del'), companyId: o.companyId, orderId: o.id, orderNo: o.orderNo,
+            customerName: o.customerName, customerPhone: o.customerPhone, customerAddress: o.customerAddress,
+            routeInfo: o.routeInfo, driverId: o.driverId, driverName: o.driverName,
+            status: statusMap[o.stage], startedAt: '', completedAt: '',
+            podRecipient: '', podNotes: '', podSignature: '', updatedAt: now
+          });
+        }
+      }
+      saveDemoDb(db);
+      return { ok: true, order: o };
+    }
+    case 'updateDelivery': {
+      const del = db.Deliveries.find(d => d.id === data.deliveryId);
+      if (!del) return { ok: false, error: 'Delivery not found' };
+      del.status = data.status;
+      if (data.status === 'In Transit') del.startedAt = now;
+      if (data.status === 'Delivered') {
+        del.completedAt = now;
+        del.podRecipient = data.podRecipient || '';
+        del.podNotes = data.podNotes || '';
+        del.podSignature = data.podSignature || '';
+      }
+      del.updatedAt = now;
+      saveDemoDb(db);
+      return { ok: true, delivery: del };
+    }
+    case 'updateProfileAvatar': {
+      const u = db.Users.find(x => x.id === data.userId);
+      if (!u) return { ok: false, error: 'User not found' };
+      u.avatarUrl = data.avatarUrl || '';
+      saveDemoDb(db);
+      const safe = { ...u }; delete safe.passwordHash;
+      return { ok: true, user: safe };
+    }
+    case 'updateUser': {
+      const isSelfAvatarOnly = data.actorId === data.userId && data.avatarUrl !== undefined && !data.role && !data.status;
+      if (!isSelfAvatarOnly) {
+        const actor = db.Users.find(x => x.id === data.actorId);
+        if (!actor || actor.role !== 'Admin') return { ok: false, error: 'Only Admin can update user roles or details.' };
+      }
+      const u = db.Users.find(x => x.id === data.userId);
+      if (!u) return { ok: false, error: 'User not found' };
+      if (data.name) u.name = data.name;
+      if (data.role) u.role = data.role;
+      if (data.department) u.department = data.department;
+      if (data.status) u.status = data.status;
+      if (data.avatarUrl !== undefined) u.avatarUrl = data.avatarUrl;
+      saveDemoDb(db);
+      const safe = { ...u }; delete safe.passwordHash;
+      return { ok: true, user: safe };
+    }
+    default:
+      return { ok: false, error: 'Unknown action: ' + action };
+  }
+}
+
+// ==========================================
+// UI HELPERS & NAVIGATION
+// ==========================================
+
+function showToast(message, type = 'info') {
+  const container = document.getElementById('toast-container');
+  const el = document.createElement('div');
+  el.className = `toast ${type}`;
+  el.textContent = message;
+  container.appendChild(el);
+  setTimeout(() => el.remove(), 4000);
+}
+
+function escapeHtml(str) {
+  return String(str || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+}
+
+function formatMoney(v) {
+  return '$' + Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function formatTime(iso) {
+  if (!iso) return '-';
+  const d = new Date(iso);
+  return isNaN(d) ? iso : d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+
+function getDeviceInfo() {
+  const ua = navigator.userAgent || '';
+  let os = 'Desktop';
+  if (/Windows/i.test(ua)) os = 'Windows';
+  else if (/Mac OS X|Macintosh/i.test(ua)) os = 'macOS';
+  else if (/Android/i.test(ua)) os = 'Android';
+  else if (/iPhone|iPad|iPod/i.test(ua)) os = 'iOS';
+  else if (/Linux/i.test(ua)) os = 'Linux';
+
+  let browser = 'Browser';
+  if (/Edg\//i.test(ua)) browser = 'Edge';
+  else if (/Chrome\//i.test(ua)) browser = 'Chrome';
+  else if (/Firefox\//i.test(ua)) browser = 'Firefox';
+  else if (/Safari\//i.test(ua)) browser = 'Safari';
+  return `${os} • ${browser}`;
+}
+
+function renderAvatar(userObj, size = 34, fontSize = 13) {
+  const name = (userObj && userObj.name) ? userObj.name : 'U';
+  if (userObj && userObj.avatarUrl) {
+    return `<img src="${userObj.avatarUrl}" class="avatar-img" style="width:${size}px;height:${size}px;" alt="${escapeHtml(name)}" />`;
+  }
+  return `<div class="avatar" style="width:${size}px;height:${size}px;font-size:${fontSize}px;">${escapeHtml(name[0].toUpperCase())}</div>`;
+}
+
+function updateSidebarUserAvatar() {
+  const el = document.getElementById('user-avatar');
+  if (!el || !state.user) return;
+  if (state.user.avatarUrl) {
+    el.innerHTML = `<img src="${state.user.avatarUrl}" class="avatar-img" style="width:34px;height:34px;" alt="" />`;
+    el.style.background = 'transparent';
+  } else {
+    el.textContent = (state.user.name || 'U')[0].toUpperCase();
+    el.style.background = '';
+  }
+}
+
+function getStaffId(u) {
+  if (!u) return '-';
+  if (u.staffId) return u.staffId;
+  const raw = String(u.id || '').replace(/^usr_/, '').toUpperCase();
+  return 'STF-' + (raw || '0001');
+}
+
+function updateSyncIndicators() {
+  const isLive = Boolean(state.sheetUrl) || (typeof google !== 'undefined' && google.script);
+  const dot = document.getElementById('auth-sync-dot');
+  const lbl = document.getElementById('auth-sync-label');
+  const pill = document.getElementById('sidebar-sync-status');
+  if (dot) dot.className = isLive ? 'dot online' : 'dot';
+  if (lbl) lbl.textContent = isLive ? 'Connected to Google Sheets' : 'Local Demo Mode (Google Sheet URL not set)';
+  if (pill) {
+    pill.textContent = isLive ? '● Google Sheets Live' : '● Local Demo Mode';
+    pill.className = isLive ? 'sync-pill live' : 'sync-pill';
+  }
+}
+
+function showAuthView() {
+  document.getElementById('auth-view').classList.remove('hidden');
+  document.getElementById('app-view').classList.add('hidden');
+}
+
+async function enterApp() {
+  document.getElementById('auth-view').classList.add('hidden');
+  document.getElementById('app-view').classList.remove('hidden');
+  updateSidebarUserAvatar();
+  document.getElementById('user-name').textContent = state.user.name;
+  document.getElementById('user-role').textContent = `${state.user.role} • ${state.user.department}`;
+  const syncBtn = document.getElementById('btn-sheet-sync');
+  if (syncBtn) syncBtn.classList.toggle('hidden', state.user.role !== 'Admin');
+  const navCompany = document.getElementById('nav-company');
+  if (navCompany) navCompany.classList.toggle('hidden', state.user.role !== 'Admin');
+  applySidebarLayout();
+  startSessionHeartbeat();
+  loadLocalCache();
+  navigate(state.currentPage || 'dashboard');
+  await syncFromBackend(false);
+  checkRequiredPermissions();
+}
+
+async function getPermissionState(name) {
+  try {
+    if (navigator.permissions && navigator.permissions.query) {
+      const res = await navigator.permissions.query({ name });
+      return res.state; // 'granted' | 'prompt' | 'denied'
+    }
+  } catch (e) {}
+  return 'prompt';
+}
+
+async function checkRequiredPermissions() {
+  if (!state.user) return;
+  const inIframe = window.self !== window.top;
+  const mic = await getPermissionState('microphone');
+  const geo = await getPermissionState('geolocation');
+  // Google Apps Script iframe blocks WebRTC microphone; native audio capture fallback is used automatically
+  const needsMic = !inIframe && mic !== 'granted';
+  const needsGeo = geo !== 'granted';
+  if (needsMic || needsGeo) {
+    openPermissionsModal(inIframe && mic === 'denied' ? 'granted' : mic, geo);
+  }
+}
+
+function openPermissionsModal(mic, geo) {
+  const micOk = mic === 'granted';
+  const geoOk = geo === 'granted';
+  openModal('Enable App Permissions', `
+    <p class="muted mb-2">Enable Microphone (for Voice Chat) and Location GPS (for Attendance Check-In/Out) to use all features on your phone.</p>
+    <div class="card" style="background:var(--surface-alt);margin-bottom:10px;padding:12px;">
+      <div class="flex-between">
+        <div>
+          <strong>🎤 Microphone (Voice Chat)</strong>
+          <div class="muted">${micOk ? 'Ready to record voice' : mic === 'denied' ? 'Blocked in browser settings' : 'Permission needed'}</div>
+        </div>
+        ${micOk
+          ? '<span class="badge badge-green">✓ Enabled</span>'
+          : `<button type="button" class="btn btn-primary btn-sm" onclick="requestMicPermission()">Enable</button>`}
+      </div>
+    </div>
+    <div class="card" style="background:var(--surface-alt);margin-bottom:14px;padding:12px;">
+      <div class="flex-between">
+        <div>
+          <strong>📍 Location (GPS Attendance)</strong>
+          <div class="muted">${geoOk ? 'Ready for Check-In/Out' : geo === 'denied' ? 'Blocked in browser settings' : 'Permission needed'}</div>
+        </div>
+        ${geoOk
+          ? '<span class="badge badge-green">✓ Enabled</span>'
+          : `<button type="button" class="btn btn-primary btn-sm" onclick="requestGpsPermission()">Enable</button>`}
+      </div>
+    </div>
+    <div class="flex">
+      ${(!micOk || !geoOk) ? `<button type="button" class="btn btn-success" style="flex:1;" onclick="requestAllPermissions()">Enable All Automatically</button>` : ''}
+      <button type="button" class="btn btn-secondary" onclick="closeModal()">${micOk && geoOk ? 'Done' : 'Later'}</button>
+    </div>
+  `);
+}
+
+async function requestMicPermission() {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    stream.getTracks().forEach(t => t.stop());
+    showToast('Microphone enabled!', 'success');
+  } catch (e) {
+    showToast('Please allow Microphone in your browser site settings.', 'error');
+  }
+  const mic = await getPermissionState('microphone');
+  const geo = await getPermissionState('geolocation');
+  if (mic === 'granted' && geo === 'granted') closeModal();
+  else openPermissionsModal(mic, geo);
+}
+
+async function requestGpsPermission() {
+  try {
+    state.currentGps = await getCurrentGpsPosition();
+    showToast('Location GPS enabled!', 'success');
+  } catch (e) {
+    showToast('Please allow Location in your browser site settings.', 'error');
+  }
+  const mic = await getPermissionState('microphone');
+  const geo = await getPermissionState('geolocation');
+  if (mic === 'granted' && geo === 'granted') closeModal();
+  else openPermissionsModal(mic, geo);
+}
+
+async function requestAllPermissions() {
+  await requestMicPermission();
+  const geo = await getPermissionState('geolocation');
+  if (geo !== 'granted') {
+    await requestGpsPermission();
+  }
+}
+
+function getCacheKey() {
+  return state.user && state.user.companyId ? 'sc_cache_' + state.user.companyId : '';
+}
+
+function saveLocalCache() {
+  const key = getCacheKey();
+  if (!key) return;
+  try {
+    localStorage.setItem(key, JSON.stringify({
+      company: state.company,
+      users: state.users,
+      invites: state.invites,
+      chatRooms: state.chatRooms,
+      messages: state.messages,
+      tasks: state.tasks,
+      approvals: state.approvals,
+      products: state.products,
+      stockMovements: state.stockMovements,
+      saleOrders: state.saleOrders,
+      deliveries: state.deliveries,
+      attendance: state.attendance,
+      attendanceSettings: state.attendanceSettings
+    }));
+  } catch (e) {}
+}
+
+function loadLocalCache() {
+  const key = getCacheKey();
+  if (!key) return;
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return;
+    const c = JSON.parse(raw);
+    state.company = c.company || state.company;
+    state.users = c.users || [];
+    state.invites = c.invites || [];
+    state.chatRooms = c.chatRooms || [];
+    state.messages = c.messages || [];
+    state.tasks = c.tasks || [];
+    state.approvals = c.approvals || [];
+    state.products = c.products || [];
+    state.stockMovements = c.stockMovements || [];
+    state.saleOrders = c.saleOrders || [];
+    state.deliveries = c.deliveries || [];
+    state.attendance = c.attendance || [];
+    state.attendanceSettings = c.attendanceSettings || null;
+    document.getElementById('sidebar-company-name').textContent = state.company ? state.company.name : 'My Company';
+    updateBadges();
+  } catch (e) {}
+}
+
+function playChatAlertSound() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const playTone = (freq, start, dur) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.exponentialRampToValueAtTime(0.18, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + dur);
+    };
+    playTone(660, now, 0.14);
+    playTone(880, now + 0.12, 0.22);
+  } catch (e) {}
+}
+
+function startSessionHeartbeat() {
+  if (state.sessionTimer) clearInterval(state.sessionTimer);
+  state.sessionTimer = setInterval(async () => {
+    if (!state.user || !state.user.sessionToken) return;
+    try {
+      if (state.user.companyId) {
+        await syncFromBackend(false, 'chat');
+      } else {
+        const res = await apiRequest('checkSession', { userId: state.user.id, sessionToken: state.user.sessionToken });
+        if (res && res.sessionExpired) forceLogoutOtherDevice(res.error);
+      }
+    } catch (e) {}
+  }, 10000);
+}
+
+function forceLogoutOtherDevice(msg) {
+  if (state.sessionTimer) clearInterval(state.sessionTimer);
+  state.sessionTimer = null;
+  localStorage.removeItem(STORAGE_KEYS.SESSION);
+  state.user = null;
+  showAuthView();
+  showToast(msg || 'Logged out: signed in on another device.', 'error');
+}
+
+async function syncFromBackend(notify = false, section = '') {
+  if (!state.user) return;
+  if (!state.user.companyId) {
+    state.company = null;
+    state.users = [];
+    state.invites = [];
+    state.chatRooms = [];
+    state.messages = [];
+    state.tasks = [];
+    state.approvals = [];
+    state.products = [];
+    state.stockMovements = [];
+    state.saleOrders = [];
+    state.deliveries = [];
+    document.getElementById('sidebar-company-name').textContent = 'No Company Yet';
+    updateBadges();
+    renderCurrentPage();
+    return;
+  }
+  const syncBtn = document.getElementById('topbar-sync-btn');
+  if (syncBtn) { syncBtn.classList.add('is-syncing'); syncBtn.disabled = true; }
+  try {
+    const action = section && section !== 'dashboard' ? 'getSectionState' : 'getCompanyState';
+    let res = await apiRequest(action, {
+      companyId: state.user.companyId,
+      userId: state.user.id,
+      sessionToken: state.user.sessionToken,
+      section
+    });
+    if (!res.ok && action === 'getSectionState' && String(res.error || '').includes('Unknown action')) {
+      res = await apiRequest('getCompanyState', {
+        companyId: state.user.companyId,
+        userId: state.user.id,
+        sessionToken: state.user.sessionToken
+      });
+    }
+    if (res && res.sessionExpired) {
+      forceLogoutOtherDevice(res.error);
+      return;
+    }
+    if (!res.ok) {
+      showToast(res.error || 'Sync failed', 'error');
+      return;
+    }
+
+    if (res.company !== undefined) state.company = res.company;
+    if (res.users !== undefined) {
+      state.users = res.users.map(u => {
+        if (u.id === state.user.id && !u.avatarUrl && state.user.avatarUrl) {
+          return { ...u, avatarUrl: state.user.avatarUrl };
+        }
+        return u;
+      });
+    }
+    if (res.invites !== undefined) state.invites = res.invites;
+    if (res.chatRooms !== undefined) state.chatRooms = res.chatRooms;
+    let chatChanged = false;
+    if (res.messages !== undefined) {
+      chatChanged = res.messages.length !== state.messages.length;
+      if (state._hasSyncedMessages) {
+        const knownIds = new Set(state.messages.map(m => m.id));
+        const newMsgs = res.messages.filter(m => !knownIds.has(m.id) && m.senderId !== state.user.id);
+        if (newMsgs.length > 0) {
+          playChatAlertSound();
+          if (state.currentPage !== 'chat') {
+            state.unreadChat = (state.unreadChat || 0) + newMsgs.length;
+            const b = document.getElementById('badge-chat');
+            if (b) { b.textContent = state.unreadChat; b.classList.remove('hidden'); }
+          }
+        }
+      }
+      state._hasSyncedMessages = true;
+      state.messages = res.messages;
+    }
+    if (res.tasks !== undefined) state.tasks = res.tasks;
+    if (res.approvals !== undefined) state.approvals = res.approvals;
+    if (res.products !== undefined) state.products = res.products;
+    if (res.stockMovements !== undefined) state.stockMovements = res.stockMovements;
+    if (res.saleOrders !== undefined) state.saleOrders = res.saleOrders;
+    if (res.deliveries !== undefined) state.deliveries = res.deliveries;
+    if (res.attendance !== undefined) state.attendance = res.attendance;
+    if (res.attendanceSettings !== undefined) state.attendanceSettings = res.attendanceSettings;
+
+    // If user created their company locally before connecting a fresh Google Sheet, sync it up
+    if (state.sheetUrl && !state.company && state.user.companyId && action === 'getCompanyState') {
+      const db = getDemoDb();
+      const localComp = (db.Companies || []).find(c => c.id === state.user.companyId);
+      const localUser = (db.Users || []).find(u => u.id === state.user.id);
+      if (localComp) {
+        const pushRes = await apiRequest('ensureCompanyInSheet', { company: localComp, user: localUser });
+        if (pushRes && pushRes.ok) {
+          const retry = await apiRequest('getCompanyState', { companyId: state.user.companyId, userId: state.user.id });
+          if (retry.ok && retry.company) {
+            state.company = retry.company;
+            state.users = retry.users || [];
+          }
+        }
+        if (!state.company) {
+          state.company = localComp;
+          if (state.users.length === 0 && localUser) {
+            const { passwordHash, ...safeU } = localUser;
+            state.users = [safeU];
+          }
+        }
+      }
+    }
+
+    saveLocalCache();
+    document.getElementById('sidebar-company-name').textContent = state.company ? state.company.name : 'My Company';
+    updateBadges();
+    if (notify || state.currentPage !== 'chat' || section !== 'chat' || chatChanged) {
+      renderCurrentPage();
+    }
+    if (notify) showToast(section && section !== 'dashboard' ? `Synced ${section}` : 'Synced with data store', 'success');
+  } catch (err) {
+    showToast(err.message, 'error');
+  } finally {
+    if (syncBtn) { syncBtn.classList.remove('is-syncing'); syncBtn.disabled = false; }
+  }
+}
+
+function updateBadges() {
+  const pendingTasks = state.tasks.filter(t => t.status === 'Pending').length;
+  const pendingApprovals = state.approvals.filter(a => a.status === 'Pending').length;
+  const activeOrders = state.saleOrders.filter(o => o.stage !== 'Completed').length;
+  const lowStock = state.products.filter(p => Number(p.stock) <= Number(p.reorderLevel)).length;
+
+  document.getElementById('badge-work').textContent = pendingTasks;
+  document.getElementById('badge-approvals').textContent = pendingApprovals;
+  document.getElementById('badge-orders').textContent = activeOrders;
+
+  const lowEl = document.getElementById('badge-low-stock');
+  lowEl.textContent = lowStock;
+  lowEl.classList.toggle('hidden', lowStock === 0);
+}
+
+function navigate(page) {
+  if (page === 'company' && state.user && state.user.role !== 'Admin') {
+    page = 'dashboard';
+  }
+  state.currentPage = page;
+  if (page === 'chat') {
+    state.unreadChat = 0;
+    const b = document.getElementById('badge-chat');
+    if (b) b.classList.add('hidden');
+  }
+  document.querySelectorAll('.nav-item').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.page === page);
+  });
+  document.getElementById('sidebar').classList.remove('open');
+
+  const titles = {
+    'dashboard': 'Dashboard',
+    'chat': 'Company Chat',
+    'work': 'Work & Tasks',
+    'approvals': 'Approvals',
+    'attendance': 'Attendance',
+    'sale-orders': 'Sale Order Pipeline',
+    'products': 'Product Catalog',
+    'stock': 'Stock Controller',
+    'delivery': 'Delivery & POD',
+    'company': 'Company & Invites',
+    'settings': 'Settings'
+  };
+  const primaryActions = {
+    'dashboard': '+ New Sale Order',
+    'chat': '+ New Chat / Group',
+    'work': '+ New Task',
+    'approvals': '+ New Approval',
+    'attendance': '+ Request Leave',
+    'sale-orders': '+ Start Sale Order',
+    'products': '+ Add Product',
+    'stock': '+ Stock Adjustment',
+    'delivery': '↻ Refresh Routes',
+    'company': '',
+    'settings': ''
+  };
+
+  document.getElementById('page-title').textContent = titles[page] || 'Workspace';
+  const topPrimary = document.getElementById('topbar-primary-btn');
+  if (primaryActions[page]) {
+    topPrimary.textContent = primaryActions[page];
+    topPrimary.classList.remove('hidden');
+  } else {
+    topPrimary.classList.add('hidden');
+  }
+  renderCurrentPage();
+  if (state.user && state.user.companyId) {
+    syncFromBackend(false, page);
+  }
+}
+
+function applySidebarLayout() {
+  const shell = document.getElementById('app-view');
+  if (!shell) return;
+  const side = localStorage.getItem('sc_sidebar_side') || 'left';
+  const collapsed = localStorage.getItem('sc_sidebar_collapsed') === 'true';
+  shell.classList.toggle('sidebar-right', side === 'right');
+  shell.classList.toggle('sidebar-collapsed', collapsed);
+}
+
+function setSidebarSide(side) {
+  localStorage.setItem('sc_sidebar_side', side);
+  const navCompany = document.getElementById('nav-company');
+  if (navCompany) navCompany.classList.toggle('hidden', state.user.role !== 'Admin');
+  applySidebarLayout();
+  renderCurrentPage();
+  showToast('Menu docked to ' + (side === 'right' ? 'Right' : 'Left'), 'success');
+}
+
+function toggleSidebar() {
+  if (window.innerWidth <= 860) {
+    document.getElementById('sidebar').classList.toggle('open');
+  } else {
+    const shell = document.getElementById('app-view');
+    const isCollapsed = shell.classList.toggle('sidebar-collapsed');
+    localStorage.setItem('sc_sidebar_collapsed', String(isCollapsed));
+  }
+}
+
+function handleTopbarAction() {
+  switch (state.currentPage) {
+    case 'dashboard':
+    case 'sale-orders': openNewOrderModal(); break;
+    case 'chat': openNewChatModal(); break;
+    case 'work': openNewTaskModal(); break;
+    case 'approvals': openNewApprovalModal(); break;
+    case 'attendance': openLeaveRequestModal(); break;
+    case 'sale-orders': openNewOrderModal(); break;
+    case 'products': openProductModal(); break;
+    case 'stock': openStockMovementModal(); break;
+    case 'delivery': syncFromBackend(true); break;
+    case 'company':
+    case 'settings': openInviteModal(); break;
+  }
+}
+
+function renderCurrentPage() {
+  const container = document.getElementById('page-container');
+  switch (state.currentPage) {
+    case 'dashboard': container.innerHTML = renderDashboard(); break;
+    case 'chat': container.innerHTML = renderChat(); scrollChatToBottom(); break;
+    case 'work': container.innerHTML = renderWork(); break;
+    case 'approvals': container.innerHTML = renderApprovals(); break;
+    case 'attendance': container.innerHTML = renderAttendance(); break;
+    case 'sale-orders': container.innerHTML = renderSaleOrders(); break;
+    case 'products': container.innerHTML = renderProducts(); break;
+    case 'stock': container.innerHTML = renderStockController(); break;
+    case 'delivery': container.innerHTML = renderDelivery(); break;
+    case 'company': container.innerHTML = renderCompany(); break;
+    case 'settings': container.innerHTML = renderSettings(); break;
+  }
+}
+
+// ==========================================
+// 1. AUTH HANDLERS
+// ==========================================
+
+function switchAuthTab(tab) {
+  document.querySelectorAll('.auth-tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  document.getElementById('form-login').classList.toggle('hidden', tab !== 'login');
+  document.getElementById('form-register').classList.toggle('hidden', tab !== 'register');
+  document.getElementById('form-forgot').classList.toggle('hidden', tab !== 'forgot');
+}
+
+function fillDemoLogin() {
+  document.getElementById('login-email').value = 'admin@gmail.com';
+  document.getElementById('login-password').value = '123456';
+}
+
+async function handleLogin(e) {
+  e.preventDefault();
+  const email = document.getElementById('login-email').value;
+  const password = document.getElementById('login-password').value;
+  const res = await apiRequest('login', {
+    email,
+    password,
+    deviceInfo: getDeviceInfo(),
+    sessionToken: 'ses_' + Math.random().toString(36).slice(2, 10)
+  });
+  if (!res.ok) return showToast(res.error, 'error');
+  state.user = res.user;
+  localStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify(res.user));
+  showToast('Welcome back, ' + res.user.name, 'success');
+  await enterApp();
+  await postLoginAlertIfNeeded();
+}
+
+async function postLoginAlertIfNeeded() {
+  if (!state.user || !state.user.companyId || !state.chatRooms.length) return;
+  const generalRoom = state.chatRooms.find(r => r.department === 'General' || r.name === '#general') || state.chatRooms[0];
+  if (!generalRoom) return;
+  const cutoff = Date.now() - 15000;
+  const alreadyPosted = state.messages.some(m =>
+    m.roomId === generalRoom.id &&
+    m.senderId === 'system' &&
+    (m.text || '').includes(state.user.name) &&
+    new Date(m.createdAt).getTime() > cutoff
+  );
+  if (alreadyPosted) return;
+
+  const msgRes = await apiRequest('sendMessage', {
+    companyId: state.user.companyId,
+    roomId: generalRoom.id,
+    senderId: 'system',
+    senderName: 'System Security',
+    senderRole: 'Login Alert',
+    text: `🔐 ${state.user.name} (${getStaffId(state.user)} • ${state.user.role} / ${state.user.department}) logged in from ${getDeviceInfo()}`
+  });
+  if (msgRes && msgRes.ok && msgRes.message) {
+    state.messages.push(msgRes.message);
+    renderCurrentPage();
+  }
+}
+
+function togglePasswordVisibility(inputId, btn) {
+  const input = document.getElementById(inputId);
+  if (!input) return;
+  const isHidden = input.type === 'password';
+  input.type = isHidden ? 'text' : 'password';
+  btn.textContent = isHidden ? 'Hide' : 'Show';
+}
+
+async function sendRegisterVerifyCode() {
+  const email = (document.getElementById('reg-email').value || '').trim();
+  if (!email || !email.toLowerCase().endsWith('@gmail.com')) {
+    return showToast('Please enter a valid @gmail.com address first.', 'error');
+  }
+  const res = await apiRequest('sendRegisterCode', { email });
+  if (!res.ok) return showToast(res.error, 'error');
+  showToast(res.message, 'success');
+}
+
+async function handleRegister(e) {
+  e.preventDefault();
+  const password = document.getElementById('reg-password').value;
+  const confirmPassword = document.getElementById('reg-confirm-password').value;
+  if (password !== confirmPassword) {
+    return showToast('Passwords do not match.', 'error');
+  }
+  const payload = {
+    name: document.getElementById('reg-name').value,
+    email: document.getElementById('reg-email').value,
+    verifyCode: document.getElementById('reg-verify-code').value,
+    password,
+    inviteToken: document.getElementById('reg-invite').value,
+    deviceInfo: getDeviceInfo(),
+    sessionToken: 'ses_' + Math.random().toString(36).slice(2, 10)
+  };
+  const res = await apiRequest('register', payload);
+  if (!res.ok) return showToast(res.error, 'error');
+  state.user = res.user;
+  localStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify(res.user));
+  showToast('Account registered!', 'success');
+  enterApp();
+}
+
+async function sendResetCode() {
+  const email = document.getElementById('forgot-email').value;
+  if (!email) return showToast('Enter your Gmail first', 'error');
+  const res = await apiRequest('forgotPassword', { email });
+  if (!res.ok) return showToast(res.error, 'error');
+  document.getElementById('reset-code-section').classList.remove('hidden');
+  showToast(res.message, 'success');
+}
+
+async function handleForgotPassword(e) {
+  e.preventDefault();
+  const res = await apiRequest('resetPassword', {
+    email: document.getElementById('forgot-email').value,
+    code: document.getElementById('forgot-code').value,
+    newPassword: document.getElementById('forgot-new-password').value
+  });
+  if (!res.ok) return showToast(res.error, 'error');
+  showToast(res.message, 'success');
+  switchAuthTab('login');
+}
+
+function handleLogout() {
+  openModal('Confirm Logout', `
+    <p class="mb-2">Are you sure you want to log out of your account (<strong>${escapeHtml(state.user ? state.user.name : '')}</strong>)?</p>
+    <div class="flex">
+      <button type="button" class="btn btn-danger" style="flex:1;" onclick="confirmLogout()">Yes, Logout</button>
+      <button type="button" class="btn btn-secondary" onclick="closeModal()">Cancel</button>
+    </div>
+  `);
+}
+
+function confirmLogout() {
+  closeModal();
+  if (state.sessionTimer) clearInterval(state.sessionTimer);
+  state.sessionTimer = null;
+  state._hasSyncedMessages = false;
+  localStorage.removeItem(STORAGE_KEYS.SESSION);
+  state.user = null;
+  showAuthView();
+  showToast('Logged out successfully', 'info');
+}
+
+// ==========================================
+// DASHBOARD
+// ==========================================
+
+function renderDashboard() {
+  if (!state.user.companyId) {
+    return `
+      <div class="card" style="max-width:780px;margin:16px auto;">
+        <div class="card-header">
+          <div>
+            <div class="card-title" style="font-size:18px;">Welcome, ${escapeHtml(state.user.name)}!</div>
+            <div class="muted">You haven't joined a company yet. Create your own company or join an existing one with an invite code.</div>
+          </div>
+        </div>
+        <div class="grid-2 mt-2">
+          <div class="card" style="background:var(--surface-alt);margin-bottom:0;">
+            <div class="card-title mb-1">🏢 Create a New Company</div>
+            <p class="muted mb-2">Start a new workspace. Your account will automatically become <strong>Admin</strong>.</p>
+            <form onsubmit="submitCreateCompany(event)">
+              <div class="form-group">
+                <label>Company Name</label>
+                <input type="text" id="onboard-company-name" placeholder="My Small Company Co., Ltd" required />
+              </div>
+              <button type="submit" class="btn btn-primary btn-full">Create Company (Become Admin)</button>
+            </form>
+          </div>
+          <div class="card" style="background:var(--surface-alt);margin-bottom:0;">
+            <div class="card-title mb-1">🎟 Join Existing Company</div>
+            <p class="muted mb-2">Enter an invite code from your company Admin. You will join with a normal <strong>Staff</strong> role (only Admin can upgrade roles).</p>
+            <form onsubmit="submitJoinFromDashboard(event)">
+              <div class="form-group">
+                <label>Invite Code</label>
+                <input type="text" id="onboard-invite-token" placeholder="INV-XXXXXX" required />
+              </div>
+              <button type="submit" class="btn btn-secondary btn-full">Join Company</button>
+            </form>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  const pendingTasks = state.tasks.filter(t => t.status !== 'Completed');
+  const pendingApprovals = state.approvals.filter(a => a.status === 'Pending');
+  const activeOrders = state.saleOrders.filter(o => o.stage !== 'Completed');
+  const lowStock = state.products.filter(p => Number(p.stock) <= Number(p.reorderLevel));
+  const revenue = state.saleOrders.reduce((s, o) => s + Number(o.totalAmount || 0), 0);
+
+  return `
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label">Active Sale Orders</div>
+        <div class="kpi-value">${activeOrders.length}</div>
+        <div class="kpi-sub">Total volume ${formatMoney(revenue)}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Pending Work Tasks</div>
+        <div class="kpi-value">${pendingTasks.length}</div>
+        <div class="kpi-sub">${state.tasks.filter(t => t.status === 'Completed').length} completed</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Pending Approvals</div>
+        <div class="kpi-value">${pendingApprovals.length}</div>
+        <div class="kpi-sub">Awaiting manager decision</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Low Stock Alerts</div>
+        <div class="kpi-value" style="color:${lowStock.length ? 'var(--warning)' : 'var(--success)'}">${lowStock.length}</div>
+        <div class="kpi-sub">${state.products.length} total SKUs</div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">Recent Sale Orders</div>
+          <button class="link-btn" onclick="navigate('sale-orders')">View Pipeline →</button>
+        </div>
+        ${activeOrders.length === 0 ? '<p class="muted">No active sale orders.</p>' : activeOrders.slice(0, 4).map(o => `
+          <div style="padding:10px 0; border-bottom:1px solid var(--border);">
+            <div class="flex-between">
+              <strong>${escapeHtml(o.orderNo)} — ${escapeHtml(o.customerName)}</strong>
+              <span class="badge badge-blue">${escapeHtml(o.stage)}</span>
+            </div>
+            <div class="muted mt-1">${formatMoney(o.totalAmount)} • Created by ${escapeHtml(o.createdBy)}</div>
+          </div>
+        `).join('')}
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">Pending Work &amp; Approvals</div>
+          <button class="link-btn" onclick="navigate('work')">Open Work →</button>
+        </div>
+        ${pendingTasks.slice(0, 3).map(t => `
+          <div style="padding:9px 0; border-bottom:1px solid var(--border);">
+            <div class="flex-between">
+              <span>${escapeHtml(t.title)}</span>
+              <span class="badge badge-yellow">${escapeHtml(t.priority)}</span>
+            </div>
+            <div class="muted">${escapeHtml(t.assigneeName)} • Due ${escapeHtml(t.dueDate || 'N/A')}</div>
+          </div>
+        `).join('')}
+        ${pendingApprovals.slice(0, 2).map(a => `
+          <div style="padding:9px 0; border-bottom:1px solid var(--border);">
+            <div class="flex-between">
+              <span>[Approval] ${escapeHtml(a.title)}</span>
+              <span class="badge badge-purple">${formatMoney(a.amount)}</span>
+            </div>
+            <div class="muted">Requested by ${escapeHtml(a.requesterName)}</div>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+  `;
+}
+
+// ==========================================
+// 3. CHAT (PERSONAL, GROUP, DEPARTMENT)
+// ==========================================
+
+function renderChat() {
+  const myCompId = state.user.companyId;
+  const companyRooms = state.chatRooms.filter(r => r.companyId === myCompId);
+  const isMyRoom = (r) => {
+    if (r.type !== 'personal') return true;
+    try {
+      const m = JSON.parse(r.membersJson || '[]');
+      return m.includes(state.user.id);
+    } catch (e) { return false; }
+  };
+  const visibleRooms = companyRooms.filter(isMyRoom);
+  if ((!state.activeRoomId || !visibleRooms.some(r => r.id === state.activeRoomId)) && visibleRooms.length) {
+    state.activeRoomId = visibleRooms[0].id;
+  }
+
+  const q = (state.chatSearch || '').trim().toLowerCase();
+  const activeRoom = visibleRooms.find(r => r.id === state.activeRoomId);
+  const matchRoom = (r) => !q || (r.name || '').toLowerCase().includes(q) || (r.department || '').toLowerCase().includes(q);
+  const deptRooms = visibleRooms.filter(r => r.type === 'department' && matchRoom(r));
+  const groupRooms = visibleRooms.filter(r => r.type === 'group' && matchRoom(r));
+  const personalRooms = visibleRooms.filter(r => r.type === 'personal' && matchRoom(r));
+  const matchedUsers = q ? state.users.filter(u =>
+    u.companyId === myCompId && u.id !== state.user.id && (
+      (u.name || '').toLowerCase().includes(q) ||
+      (u.email || '').toLowerCase().includes(q) ||
+      (u.role || '').toLowerCase().includes(q) ||
+      (u.department || '').toLowerCase().includes(q) ||
+      getStaffId(u).toLowerCase().includes(q)
+    )
+  ) : [];
+
+  const myStaffId = getStaffId(state.user);
+  const canSeeMessage = (m) => {
+    if (m.companyId && m.companyId !== myCompId) return false;
+    if (m.senderId === 'system' && m.senderRole === 'Login Alert') {
+      const txt = String(m.text || '');
+      return txt.includes(myStaffId) || txt.includes(state.user.name + ' (');
+    }
+    return true;
+  };
+  const roomMessages = state.messages.filter(m => m.roomId === state.activeRoomId && canSeeMessage(m));
+
+  const getRoomPeer = (r) => {
+    if (!r || r.type !== 'personal') return null;
+    try {
+      const m = JSON.parse(r.membersJson || '[]');
+      const peerId = m.find(id => id !== state.user.id);
+      return state.users.find(u => u.id === peerId) || null;
+    } catch (e) { return null; }
+  };
+
+  const getPreviewText = (m) => {
+    if (!m) return 'No messages yet';
+    const raw = String(m.text || '');
+    if (raw.startsWith('__MEDIA__:')) {
+      try {
+        const md = JSON.parse(raw.slice(10));
+        if (md.type === 'image') return '📷 Photo';
+        if (md.type === 'video') return '🎥 Video';
+        if (md.type === 'voice') return '🎤 Voice message';
+      } catch (e) {}
+    }
+    return raw;
+  };
+
+  const renderGroup = (label, rooms) => `
+    <div class="chat-group-label">${label}</div>
+    ${rooms.length === 0 ? '<div class="muted" style="padding:4px 10px;">None</div>' : rooms.map(r => {
+      const peer = getRoomPeer(r);
+      const msgs = state.messages.filter(m => m.roomId === r.id && canSeeMessage(m));
+      const lastMsg = msgs[msgs.length - 1];
+      return `
+      <button class="chat-room-btn ${r.id === state.activeRoomId ? 'active' : ''}" onclick="selectChatRoom('${r.id}')">
+        <div class="flex" style="min-width:0;flex:1;gap:10px;">
+          ${peer ? renderAvatar(peer, 44, 16) : `<div class="avatar" style="width:40px;height:40px;font-size:15px;background:#e2e8f0;color:#475569;">${escapeHtml((r.name || '#')[0] === '#' ? '#' : (r.name || 'G')[0].toUpperCase())}</div>`}
+          <div style="min-width:0;flex:1;">
+            <div style="font-weight:600;font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(peer ? peer.name : r.name)}</div>
+            <div class="muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(getPreviewText(lastMsg))}</div>
+          </div>
+        </div>
+        <div style="text-align:right;flex-shrink:0;margin-left:8px;">
+          <div class="muted" style="font-size:11px;">${lastMsg ? formatTime(lastMsg.createdAt).split(',')[0] : ''}</div>
+          ${msgs.length ? `<span class="badge badge-blue" style="margin-top:2px;">${msgs.length}</span>` : ''}
+        </div>
+      </button>
+    `; }).join('')}
+  `;
+
+  const activePeer = getRoomPeer(activeRoom);
+
+  return `
+    <div class="chat-layout ${state.mobileChatOpen ? 'mobile-chat-open' : ''}">
+      <div class="chat-sidebar">
+        <div class="chat-sidebar-top">
+          <strong>Channels</strong>
+          <button class="btn btn-primary btn-sm" onclick="openNewChatModal()">+ New</button>
+        </div>
+        <div style="padding:8px 10px;border-bottom:1px solid var(--border);background:var(--surface);">
+          <input type="text" id="chat-user-search" value="${escapeHtml(state.chatSearch || '')}"
+            oninput="filterChatSearch(this.value)" placeholder="Search users or channels..."
+            style="width:100%;padding:6px 10px;border:1px solid var(--border);border-radius:8px;font-size:12px;outline:none;" />
+        </div>
+        <div class="chat-rooms-list">
+          ${q ? `
+            <div class="chat-group-label">Company Users (${matchedUsers.length})</div>
+            ${matchedUsers.length === 0 ? '<div class="muted" style="padding:4px 10px;">No users found</div>' : matchedUsers.map(u => `
+              <button class="chat-room-btn" onclick="startDirectChatWithUser('${u.id}')">
+                <span class="flex">${renderAvatar(u, 24, 11)}<span>${escapeHtml(u.name)}</span></span>
+                <span class="muted">${escapeHtml(u.role)}</span>
+              </button>
+            `).join('')}
+          ` : ''}
+          ${renderGroup('Department Groups', deptRooms)}
+          ${renderGroup('Team Groups', groupRooms)}
+          ${renderGroup('Personal / Direct', personalRooms)}
+        </div>
+      </div>
+
+      <div class="chat-main">
+        <div class="chat-header">
+          <div class="flex" style="min-width:0;">
+            <button type="button" class="btn btn-ghost btn-sm mobile-chat-back" onclick="backToChatList()" title="Back to Channels">←</button>
+            <div class="flex" ${activePeer ? `style="cursor:pointer;min-width:0;" onclick="openViewUserModal('${activePeer.id}')" title="Click to view user information"` : 'style="min-width:0;"'}>
+              ${activePeer ? renderAvatar(activePeer, 34, 13) : ''}
+              <div style="min-width:0;">
+                <strong style="display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${activeRoom ? escapeHtml(activePeer ? activePeer.name : activeRoom.name) : 'Select a chat'}</strong>
+                <div class="muted">${activeRoom ? escapeHtml(activeRoom.type.toUpperCase() + (activeRoom.department ? ' • ' + activeRoom.department : '')) : ''}</div>
+              </div>
+            </div>
+          </div>
+          ${activePeer ? `<button type="button" class="btn btn-ghost btn-sm" onclick="openViewUserModal('${activePeer.id}')">ℹ Info</button>` : ''}
+        </div>
+        <div class="chat-messages" id="chat-messages-box">
+          ${roomMessages.length === 0 ? '<p class="muted">No messages yet. Say hello!</p>' : roomMessages.map(m => {
+            const senderObj = m.senderId === 'system'
+              ? null
+              : (m.senderId === state.user.id ? state.user : (state.users.find(u => u.id === m.senderId) || { name: m.senderName }));
+            return `
+            <div class="msg-bubble ${m.senderId === state.user.id ? 'mine' : ''}" ${m.senderId === 'system' ? 'style="background:var(--primary-soft);border-color:var(--primary);align-self:center;max-width:92%;text-align:center;"' : ''}>
+              <div class="msg-meta" ${m.senderId === 'system' ? 'style="justify-content:center;color:var(--primary);font-weight:600;"' : 'style="align-items:center;"'}>
+                ${senderObj ? `<span class="flex" style="gap:5px;${senderObj.id ? 'cursor:pointer;' : ''}" ${senderObj.id ? `onclick="openViewUserModal('${senderObj.id}')"` : ''}>${renderAvatar(senderObj, 20, 10)}<strong>${escapeHtml(m.senderName)}</strong></span>` : `<strong>${escapeHtml(m.senderName)}</strong>`}
+                <span>${escapeHtml(m.senderRole || '')}</span>
+                <span>${formatTime(m.createdAt)}</span>
+              </div>
+              <div>${renderChatMessageBody(m)}</div>
+            </div>
+          `; }).join('')}
+          ${state.chatUpload ? `
+            <div class="upload-progress-bubble" id="chat-upload-bubble">
+              <div class="flex-between">
+                <span>Uploading ${escapeHtml(state.chatUpload.type)}...</span>
+                <span id="chat-upload-pct">${state.chatUpload.percent}%</span>
+              </div>
+              <div class="upload-progress-bar">
+                <div class="upload-progress-fill" id="chat-upload-fill" style="width:${state.chatUpload.percent}%"></div>
+              </div>
+            </div>
+          ` : ''}
+        </div>
+        <div id="chat-emoji-popover" class="emoji-popover hidden">
+          ${[
+            '😀','😁','😂','🤣','😊','😇','🥰','😍',
+            '😘','😋','😜','🤔','🤩','🥳','😎','🤓',
+            '😢','😭','😤','😡','😱','😴','🤒','🤗',
+            '👍','👎','👏','🙌','🤝','🙏','💪','✌️',
+            '❤️','🧡','💛','💚','💙','💜','🔥','✨',
+            '🎉','✅','❌','⚠️','📌','📝','📦','🚚'
+          ].map(em =>
+            `<button type="button" class="emoji-btn" onclick="insertChatEmoji('${em}')">${em}</button>`
+          ).join('')}
+        </div>
+        <form class="chat-input-bar" onsubmit="handleSendMessage(event)">
+          <button type="button" class="chat-tool-btn" onclick="toggleEmojiPicker()" title="Emotions / Emoji">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>
+          </button>
+          <button type="button" class="chat-tool-btn" onclick="document.getElementById('chat-media-input').click()" title="Send Image or Video">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-5-5L5 20"/></svg>
+          </button>
+          <input type="file" id="chat-media-input" accept="image/*,video/*" class="hidden" onchange="handleChatMediaSelect(event)" />
+          <button type="button" id="chat-voice-btn" class="chat-tool-btn" onclick="toggleVoiceRecording()" title="Send Voice Message">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><line x1="12" y1="18" x2="12" y2="21"/><line x1="9" y1="21" x2="15" y2="21"/></svg>
+          </button>
+          <input type="text" id="chat-message-input" placeholder="Write a message..." />
+          <button type="submit" class="btn btn-primary">Send</button>
+        </form>
+      </div>
+    </div>
+  `;
+}
+
+function selectChatRoom(roomId) {
+  state.activeRoomId = roomId;
+  state.mobileChatOpen = true;
+  renderCurrentPage();
+}
+
+function backToChatList() {
+  state.mobileChatOpen = false;
+  renderCurrentPage();
+}
+
+function filterChatSearch(val) {
+  state.chatSearch = val;
+  renderCurrentPage();
+  const inp = document.getElementById('chat-user-search');
+  if (inp) { inp.focus(); inp.setSelectionRange(val.length, val.length); }
+}
+
+async function startDirectChatWithUser(userId) {
+  const target = state.users.find(u => u.id === userId);
+  if (!target) return;
+  const existing = state.chatRooms.find(r => {
+    if (r.type !== 'personal') return false;
+    try {
+      const m = JSON.parse(r.membersJson || '[]');
+      return m.includes(state.user.id) && m.includes(userId);
+    } catch (e) { return false; }
+  });
+  if (existing) {
+    state.activeRoomId = existing.id;
+    state.mobileChatOpen = true;
+    state.chatSearch = '';
+    renderCurrentPage();
+    return;
+  }
+  const res = await apiRequest('createChatRoom', {
+    companyId: state.user.companyId,
+    name: target.name,
+    type: 'personal',
+    department: '',
+    members: [state.user.id, userId],
+    createdBy: state.user.name
+  });
+  if (res.ok) {
+    state.chatRooms.push(res.room);
+    state.activeRoomId = res.room.id;
+    state.mobileChatOpen = true;
+    state.chatSearch = '';
+    renderCurrentPage();
+  }
+}
+
+function scrollChatToBottom() {
+  const box = document.getElementById('chat-messages-box');
+  if (box) box.scrollTop = box.scrollHeight;
+  document.querySelectorAll('audio[data-drive-url]').forEach(el => {
+    const u = el.getAttribute('data-drive-url') || '';
+    if (u.includes('drive.google.com') && !(window._localMediaCache && window._localMediaCache[u])) {
+      loadDriveAudioFallback(el, u);
+    }
+  });
+}
+
+function renderChatMessageBody(m) {
+  const raw = String(m.text || '');
+  if (raw.startsWith('__MEDIA__:')) {
+    try {
+      const media = JSON.parse(raw.slice(10));
+      const cap = media.caption ? `<div style="margin-bottom:4px;">${escapeHtml(media.caption)}</div>` : '';
+      const rawUrl = media.url || media.data || '';
+      const src = (window._localMediaCache && window._localMediaCache[rawUrl]) || rawUrl;
+      if (media.type === 'image') {
+        return `${cap}<img src="${src}" class="chat-media-img" alt="Image" onclick="openMediaFullModal('image','${src}')" /><div class="mt-1"><button type="button" class="link-btn" style="color:inherit;font-size:11px;" onclick="openMediaFullModal('image','${src}')">⛶ Full View</button></div>`;
+      }
+      if (media.type === 'video') {
+        const localSrc = window._localMediaCache && window._localMediaCache[rawUrl];
+        if (localSrc) {
+          return `${cap}<video src="${localSrc}" class="chat-media-video" controls playsinline></video><div class="mt-1"><button type="button" class="link-btn" style="color:inherit;font-size:11px;" onclick="openMediaFullModal('video','${localSrc}')">⛶ Full View</button></div>`;
+        }
+        if (media.previewUrl) {
+          return `${cap}<div style="position:relative;width:320px;max-width:100%;margin-top:4px;"><iframe src="${media.previewUrl}" style="border:none;width:100%;height:220px;border-radius:8px;display:block;background:#000;" allow="autoplay" allowfullscreen></iframe><div style="position:absolute;top:4px;right:4px;width:54px;height:54px;background:#000;border-radius:6px;z-index:2;" title="Use Full View below"></div></div><div class="mt-1"><button type="button" class="link-btn" style="color:inherit;font-size:11px;" onclick="openMediaFullModal('iframe','${media.previewUrl}')">⛶ Full View</button></div>`;
+        }
+        return `${cap}<video src="${src}" class="chat-media-video" controls playsinline></video><div class="mt-1"><button type="button" class="link-btn" style="color:inherit;font-size:11px;" onclick="openMediaFullModal('video','${src}')">⛶ Full View</button></div>`;
+      }
+      if (media.type === 'voice') {
+        const localSrc = window._localMediaCache && window._localMediaCache[rawUrl];
+        const audioSrc = localSrc || src;
+        return `<audio src="${audioSrc}" data-drive-url="${escapeHtml(rawUrl)}" class="chat-media-audio" controls preload="metadata" onerror="loadDriveAudioFallback(this, '${rawUrl}')"></audio>`;
+      }
+    } catch (e) {}
+  }
+  return escapeHtml(raw);
+}
+
+function openMediaFullModal(kind, url) {
+  if (kind === 'image') {
+    openModal('Full View — Image', `
+      <div class="flex-between mb-1">
+        <div class="flex">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="zoomFullImage(-0.25)">➖ Zoom Out</button>
+          <span id="full-img-zoom-label" class="badge badge-blue">100%</span>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="zoomFullImage(0.25)">➕ Zoom In</button>
+          <button type="button" class="btn btn-ghost btn-sm" onclick="zoomFullImage(0, true)">Reset</button>
+        </div>
+        <span class="muted">Scroll to zoom • Drag to move when zoomed</span>
+      </div>
+      <div id="full-img-stage" style="width:100%;height:72vh;overflow:hidden;background:#000;border-radius:8px;display:flex;align-items:center;justify-content:center;cursor:grab;user-select:none;">
+        <img id="full-zoom-img" src="${url}" draggable="false" style="max-width:100%;max-height:100%;object-fit:contain;transform:translate(0px,0px) scale(1);transition:transform 0.1s ease;" />
+      </div>
+    `, true);
+    initFullImageZoom();
+  } else if (kind === 'iframe') {
+    openModal('Full View — Video', `<div style="position:relative;width:100%;height:75vh;"><iframe src="${url}" style="border:none;width:100%;height:100%;border-radius:8px;display:block;background:#000;" allow="autoplay" allowfullscreen></iframe><div style="position:absolute;top:6px;right:6px;width:56px;height:56px;background:#000;border-radius:6px;z-index:2;"></div></div>`, true);
+  } else {
+    openModal('Full View — Video', `<video src="${url}" controls autoplay playsinline style="width:100%;max-height:78vh;border-radius:8px;display:block;background:#000;"></video>`, true);
+  }
+}
+
+let _imgZoom = { scale: 1, x: 0, y: 0, dragging: false, sx: 0, sy: 0 };
+
+function applyFullImageTransform() {
+  const img = document.getElementById('full-zoom-img');
+  const lbl = document.getElementById('full-img-zoom-label');
+  if (img) img.style.transform = `translate(${_imgZoom.x}px, ${_imgZoom.y}px) scale(${_imgZoom.scale})`;
+  if (lbl) lbl.textContent = Math.round(_imgZoom.scale * 100) + '%';
+}
+
+function zoomFullImage(delta, reset = false) {
+  if (reset) {
+    _imgZoom = { scale: 1, x: 0, y: 0, dragging: false, sx: 0, sy: 0 };
+  } else {
+    _imgZoom.scale = Math.min(5, Math.max(0.5, Number((_imgZoom.scale + delta).toFixed(2))));
+    if (_imgZoom.scale <= 1) { _imgZoom.x = 0; _imgZoom.y = 0; }
+  }
+  applyFullImageTransform();
+}
+
+function initFullImageZoom() {
+  _imgZoom = { scale: 1, x: 0, y: 0, dragging: false, sx: 0, sy: 0 };
+  const stage = document.getElementById('full-img-stage');
+  if (!stage) return;
+  stage.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    zoomFullImage(e.deltaY < 0 ? 0.2 : -0.2);
+  }, { passive: false });
+  stage.addEventListener('mousedown', (e) => {
+    _imgZoom.dragging = true;
+    _imgZoom.sx = e.clientX - _imgZoom.x;
+    _imgZoom.sy = e.clientY - _imgZoom.y;
+    stage.style.cursor = 'grabbing';
+  });
+  window.addEventListener('mousemove', (e) => {
+    if (!_imgZoom.dragging) return;
+    _imgZoom.x = e.clientX - _imgZoom.sx;
+    _imgZoom.y = e.clientY - _imgZoom.sy;
+    applyFullImageTransform();
+  });
+  window.addEventListener('mouseup', () => {
+    _imgZoom.dragging = false;
+    const st = document.getElementById('full-img-stage');
+    if (st) st.style.cursor = 'grab';
+  });
+}
+
+function toggleEmojiPicker() {
+  const pop = document.getElementById('chat-emoji-popover');
+  if (pop) pop.classList.toggle('hidden');
+}
+
+function insertChatEmoji(emoji) {
+  const input = document.getElementById('chat-message-input');
+  if (!input) return;
+  input.value += emoji;
+  input.focus();
+  const pop = document.getElementById('chat-emoji-popover');
+  if (pop) pop.classList.add('hidden');
+}
+
+function setChatUploadProgress(type, percent) {
+  state.chatUpload = { type, percent };
+  const pctEl = document.getElementById('chat-upload-pct');
+  const fillEl = document.getElementById('chat-upload-fill');
+  if (pctEl && fillEl) {
+    pctEl.textContent = percent + '%';
+    fillEl.style.width = percent + '%';
+  } else {
+    renderCurrentPage();
+    scrollChatToBottom();
+  }
+}
+
+async function uploadChatMediaWithProgress(payload, onProgress) {
+  if (state.sheetUrl) {
+    if (payload.base64Data && payload.base64Data.length > 48 * 1024 * 1024) {
+      return { ok: false, error: 'File too large for Google Apps Script (max ~35 MB).' };
+    }
+    let pct = 10;
+    onProgress(pct);
+    const timer = setInterval(() => {
+      pct = Math.min(90, pct + (pct < 60 ? 12 : 4));
+      onProgress(pct);
+    }, 350);
+    try {
+      const res = await fetch(state.sheetUrl, {
+        method: 'POST',
+        redirect: 'follow',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'uploadChatMedia', ...payload })
+      });
+      const data = await res.json();
+      clearInterval(timer);
+      onProgress(100);
+      return data;
+    } catch (err) {
+      clearInterval(timer);
+      throw new Error('Upload failed: ' + (err.message || 'Check your Apps Script deployment & Drive permissions.'));
+    }
+  }
+  return apiRequest('uploadChatMedia', payload);
+}
+
+async function loadDriveAudioFallback(audioEl, rawUrl) {
+  if (!rawUrl || audioEl.dataset.retried) return;
+  audioEl.dataset.retried = '1';
+  const m = String(rawUrl).match(/[?&]id=([a-zA-Z0-9_-]+)/);
+  const isRemoteHost = Boolean(state.sheetUrl) || (typeof google !== 'undefined' && google.script && google.script.run);
+  if (!m || !isRemoteHost) return;
+  try {
+    const res = await apiRequest('getDriveFile', { fileId: m[1] });
+    if (res && res.ok && res.dataUrl) {
+      window._localMediaCache = window._localMediaCache || {};
+      window._localMediaCache[rawUrl] = res.dataUrl;
+      audioEl.src = res.dataUrl;
+    }
+  } catch (e) {}
+}
+
+async function sendMediaMessage(type, dataUrl, caption = '', fileName = '', mimeType = '') {
+  if (!state.activeRoomId) return;
+  let mediaPayload = { type, data: dataUrl, caption };
+  const fitsInSheetCell = type === 'voice' && ('__MEDIA__:' + JSON.stringify(mediaPayload)).length <= 49000;
+
+  const isAppsScriptHost = typeof google !== 'undefined' && google.script && google.script.run;
+  if ((state.sheetUrl || isAppsScriptHost) && !fitsInSheetCell) {
+    setChatUploadProgress(type, 5);
+    try {
+      const cleanBase64 = String(dataUrl || '').replace(/^data:.*?;base64,/, '');
+      const up = state.sheetUrl
+        ? await uploadChatMediaWithProgress({
+            base64Data: cleanBase64,
+            mimeType: mimeType || (type === 'image' ? 'image/jpeg' : type === 'video' ? 'video/mp4' : 'audio/webm'),
+            fileName: fileName || `${type}_${Date.now()}${type === 'voice' ? '.webm' : ''}`,
+            folderId: state.driveFolderId || ''
+          }, (pct) => setChatUploadProgress(type, pct))
+        : await apiRequest('uploadChatMedia', {
+            base64Data: cleanBase64,
+            mimeType: mimeType || (type === 'image' ? 'image/jpeg' : type === 'video' ? 'video/mp4' : 'audio/webm'),
+            fileName: fileName || `${type}_${Date.now()}${type === 'voice' ? '.webm' : ''}`,
+            folderId: state.driveFolderId || ''
+          });
+
+      if (!up || !up.ok) {
+        state.chatUpload = null;
+        renderCurrentPage();
+        return showToast((up && up.error) || 'Google Drive upload failed. Update & re-deploy Code.gs to enable Drive uploads.', 'error');
+      }
+      setChatUploadProgress(type, 100);
+      const finalUrl = type === 'image' ? up.imageUrl : up.downloadUrl;
+      window._localMediaCache = window._localMediaCache || {};
+      window._localMediaCache[finalUrl] = dataUrl;
+      mediaPayload = {
+        type,
+        url: finalUrl,
+        previewUrl: up.previewUrl,
+        caption
+      };
+    } catch (err) {
+      state.chatUpload = null;
+      renderCurrentPage();
+      return showToast(err.message || 'Upload failed', 'error');
+    }
+  }
+
+  const payloadText = '__MEDIA__:' + JSON.stringify(mediaPayload);
+  const res = await apiRequest('sendMessage', {
+    companyId: state.user.companyId,
+    roomId: state.activeRoomId,
+    senderId: state.user.id,
+    senderName: state.user.name,
+    senderRole: state.user.role,
+    text: payloadText
+  });
+  state.chatUpload = null;
+  if (res.ok) {
+    state.messages.push(res.message);
+    renderCurrentPage();
+  } else {
+    renderCurrentPage();
+    showToast(res.error || 'Failed to send media', 'error');
+  }
+}
+
+function handleChatMediaSelect(e) {
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  e.target.value = '';
+  const caption = (document.getElementById('chat-message-input')?.value || '').trim();
+  if (document.getElementById('chat-message-input')) document.getElementById('chat-message-input').value = '';
+
+  const reader = new FileReader();
+  reader.onload = () => {
+    if (file.type.startsWith('image/')) {
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 1600;
+        let w = img.width, h = img.height;
+        if (w > maxDim || h > maxDim) {
+          const ratio = Math.min(maxDim / w, maxDim / h);
+          w = Math.round(w * ratio); h = Math.round(h * ratio);
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w; canvas.height = h;
+        canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+        const compressed = canvas.toDataURL('image/jpeg', 0.85);
+        sendMediaMessage('image', compressed, caption, file.name, 'image/jpeg');
+      };
+      img.src = reader.result;
+    } else if (file.type.startsWith('video/')) {
+      sendMediaMessage('video', reader.result, caption, file.name, file.type);
+    } else {
+      showToast('Please select an image or video file.', 'error');
+    }
+  };
+  reader.readAsDataURL(file);
+}
+
+let _voiceRecorder = null;
+let _voiceChunks = [];
+let _voiceTimer = null;
+let _voiceSeconds = 0;
+
+async function toggleVoiceRecording() {
+  const btn = document.getElementById('chat-voice-btn');
+  if (_voiceRecorder && _voiceRecorder.state === 'recording') {
+    _voiceRecorder.stop();
+    clearInterval(_voiceTimer);
+    if (btn) {
+      btn.classList.remove('recording');
+      btn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><line x1="12" y1="18" x2="12" y2="21"/><line x1="9" y1="21" x2="15" y2="21"/></svg>';
+    }
+    return;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    _voiceChunks = [];
+    _voiceSeconds = 0;
+    _voiceRecorder = new MediaRecorder(stream, { audioBitsPerSecond: 16000 });
+    _voiceRecorder.ondataavailable = (ev) => { if (ev.data.size > 0) _voiceChunks.push(ev.data); };
+    _voiceRecorder.onstop = () => {
+      stream.getTracks().forEach(t => t.stop());
+      const blob = new Blob(_voiceChunks, { type: _voiceRecorder.mimeType || 'audio/webm' });
+      const reader = new FileReader();
+      reader.onload = () => sendMediaMessage('voice', reader.result, '');
+      reader.readAsDataURL(blob);
+    };
+    _voiceRecorder.start();
+    if (btn) {
+      btn.classList.add('recording');
+      btn.textContent = '⏹ 0s';
+      _voiceTimer = setInterval(() => {
+        _voiceSeconds += 1;
+        btn.textContent = `⏹ ${_voiceSeconds}s`;
+        if (_voiceSeconds >= 15 && _voiceRecorder && _voiceRecorder.state === 'recording') {
+          toggleVoiceRecording();
+        }
+      }, 1000);
+    }
+  } catch (err) {
+    if (window.self !== window.top) {
+      showToast('Google Apps Script iframe blocks inline microphone. Host index.html on Netlify/GitHub Pages/Vercel to record inline in Chrome.', 'error');
+    } else {
+      showToast('Microphone access denied or unavailable.', 'error');
+    }
+  }
+}
+
+async function handleSendMessage(e) {
+  e.preventDefault();
+  const input = document.getElementById('chat-message-input');
+  const text = input.value.trim();
+  if (!text || !state.activeRoomId) return;
+  input.value = '';
+  const res = await apiRequest('sendMessage', {
+    companyId: state.user.companyId,
+    roomId: state.activeRoomId,
+    senderId: state.user.id,
+    senderName: state.user.name,
+    senderRole: state.user.role,
+    text
+  });
+  if (res.ok) {
+    state.messages.push(res.message);
+    renderCurrentPage();
+  }
+}
+
+function openNewChatModal() {
+  openModal('Create Chat (Personal / Group / Department)', `
+    <form onsubmit="submitNewChat(event)">
+      <div class="form-group">
+        <label>Chat Type</label>
+        <select id="new-chat-type" onchange="toggleChatTypeFields()">
+          <option value="personal">Personal (Direct Message)</option>
+          <option value="group">Custom Group</option>
+          <option value="department">Department Group</option>
+        </select>
+      </div>
+      <div class="form-group" id="chat-dm-user-group">
+        <label>Select Colleague</label>
+        <select id="new-chat-dm-user">
+          ${state.users.filter(u => u.id !== state.user.id).map(u => `<option value="${u.id}">${escapeHtml(u.name)} (${escapeHtml(u.role)})</option>`).join('')}
+        </select>
+      </div>
+      <div class="form-group hidden" id="chat-name-group">
+        <label>Group / Channel Name</label>
+        <input type="text" id="new-chat-name" placeholder="e.g. #urgent-orders or VIP Team" />
+      </div>
+      <div class="form-group hidden" id="chat-dept-group">
+        <label>Department</label>
+        <select id="new-chat-dept">
+          ${DEPARTMENTS.map(d => `<option value="${d}">${d}</option>`).join('')}
+        </select>
+      </div>
+      <button type="submit" class="btn btn-primary btn-full">Create Chat</button>
+    </form>
+  `);
+}
+
+function toggleChatTypeFields() {
+  const type = document.getElementById('new-chat-type').value;
+  document.getElementById('chat-dm-user-group').classList.toggle('hidden', type !== 'personal');
+  document.getElementById('chat-name-group').classList.toggle('hidden', type === 'personal');
+  document.getElementById('chat-dept-group').classList.toggle('hidden', type !== 'department');
+}
+
+async function submitNewChat(e) {
+  e.preventDefault();
+  const type = document.getElementById('new-chat-type').value;
+  let name = document.getElementById('new-chat-name').value.trim();
+  let members = [state.user.id];
+  let department = '';
+
+  if (type === 'personal') {
+    const uid = document.getElementById('new-chat-dm-user').value;
+    const target = state.users.find(u => u.id === uid);
+    if (!target) return showToast('No colleague selected', 'error');
+    name = target.name;
+    members.push(uid);
+  } else if (type === 'department') {
+    department = document.getElementById('new-chat-dept').value;
+    if (!name) name = '#' + department.toLowerCase();
+  } else if (!name) {
+    return showToast('Please enter a group name', 'error');
+  }
+
+  const res = await apiRequest('createChatRoom', {
+    companyId: state.user.companyId, name, type, department, members, createdBy: state.user.name
+  });
+  if (res.ok) {
+    state.chatRooms.push(res.room);
+    state.activeRoomId = res.room.id;
+    closeModal();
+    renderCurrentPage();
+  }
+}
+
+// ==========================================
+// 4. WORK (PENDING & TASK WORK)
+// ==========================================
+
+function renderWork() {
+  const filters = ['All', 'Pending', 'In Progress', 'Completed', 'My Tasks'];
+  const list = state.tasks.filter(t => {
+    if (state.workFilter === 'My Tasks') return t.assigneeId === state.user.id;
+    if (state.workFilter !== 'All') return t.status === state.workFilter;
+    return true;
+  });
+
+  return `
+    <div class="pill-tabs">
+      ${filters.map(f => `<button class="pill-tab ${state.workFilter === f ? 'active' : ''}" onclick="setWorkFilter('${f}')">${f}</button>`).join('')}
+    </div>
+    <div class="card">
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Task</th><th>Assignee</th><th>Department</th><th>Priority</th><th>Due Date</th><th>Status</th><th>Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${list.length === 0 ? '<tr><td colspan="7" class="muted">No tasks found.</td></tr>' : list.map(t => `
+              <tr>
+                <td>
+                  <strong>${escapeHtml(t.title)}</strong>
+                  <div class="muted">${escapeHtml(t.description)}</div>
+                </td>
+                <td>${escapeHtml(t.assigneeName)}</td>
+                <td>${escapeHtml(t.department)}</td>
+                <td><span class="badge ${t.priority === 'Urgent' || t.priority === 'High' ? 'badge-red' : 'badge-blue'}">${escapeHtml(t.priority)}</span></td>
+                <td>${escapeHtml(t.dueDate || '-')}</td>
+                <td><span class="badge ${t.status === 'Completed' ? 'badge-green' : t.status === 'In Progress' ? 'badge-blue' : 'badge-yellow'}">${escapeHtml(t.status)}</span></td>
+                <td>
+                  <select onchange="changeTaskStatus('${t.id}', this.value)" style="padding:4px 8px;border-radius:6px;border:1px solid var(--border);">
+                    <option ${t.status === 'Pending' ? 'selected' : ''}>Pending</option>
+                    <option ${t.status === 'In Progress' ? 'selected' : ''}>In Progress</option>
+                    <option ${t.status === 'Completed' ? 'selected' : ''}>Completed</option>
+                  </select>
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+}
+
+function setWorkFilter(f) { state.workFilter = f; renderCurrentPage(); }
+
+async function changeTaskStatus(taskId, status) {
+  const res = await apiRequest('updateTaskStatus', { taskId, status });
+  if (res.ok) {
+    const t = state.tasks.find(x => x.id === taskId);
+    if (t) t.status = status;
+    updateBadges();
+    renderCurrentPage();
+    showToast('Task updated to ' + status, 'success');
+  }
+}
+
+function openNewTaskModal() {
+  openModal('Create Work Task', `
+    <form onsubmit="submitNewTask(event)">
+      <div class="form-group"><label>Task Title</label><input type="text" id="task-title" required /></div>
+      <div class="form-group"><label>Description</label><textarea id="task-desc" rows="2"></textarea></div>
+      <div class="form-row">
+        <div class="form-group">
+          <label>Assign To</label>
+          <select id="task-assignee">
+            ${state.users.map(u => `<option value="${u.id}">${escapeHtml(u.name)} (${escapeHtml(u.role)})</option>`).join('')}
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Department</label>
+          <select id="task-dept">${DEPARTMENTS.map(d => `<option>${d}</option>`).join('')}</select>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label>Priority</label>
+          <select id="task-priority"><option>Low</option><option selected>Medium</option><option>High</option><option>Urgent</option></select>
+        </div>
+        <div class="form-group"><label>Due Date</label><input type="date" id="task-due" /></div>
+      </div>
+      <button type="submit" class="btn btn-primary btn-full">Create Task</button>
+    </form>
+  `);
+}
+
+async function submitNewTask(e) {
+  e.preventDefault();
+  const uid = document.getElementById('task-assignee').value;
+  const assignee = state.users.find(u => u.id === uid);
+  const res = await apiRequest('createTask', {
+    companyId: state.user.companyId,
+    title: document.getElementById('task-title').value,
+    description: document.getElementById('task-desc').value,
+    assigneeId: uid,
+    assigneeName: assignee ? assignee.name : 'Unassigned',
+    department: document.getElementById('task-dept').value,
+    priority: document.getElementById('task-priority').value,
+    dueDate: document.getElementById('task-due').value,
+    createdBy: state.user.name
+  });
+  if (res.ok) {
+    state.tasks.unshift(res.task);
+    closeModal();
+    updateBadges();
+    renderCurrentPage();
+    showToast('Task created', 'success');
+  }
+}
+
+// ==========================================
+// 5. APPROVALS
+// ==========================================
+
+function renderApprovals() {
+  const filters = ['Pending', 'Approved', 'Rejected', 'All'];
+  const list = state.approvals.filter(a => state.approvalFilter === 'All' || a.status === state.approvalFilter);
+
+  return `
+    <div class="pill-tabs">
+      ${filters.map(f => `<button class="pill-tab ${state.approvalFilter === f ? 'active' : ''}" onclick="setApprovalFilter('${f}')">${f}</button>`).join('')}
+    </div>
+    <div class="card">
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Type</th><th>Title &amp; Details</th><th>Amount</th><th>Requester</th><th>Approver</th><th>Status</th><th>Action</th></tr>
+          </thead>
+          <tbody>
+            ${list.length === 0 ? '<tr><td colspan="7" class="muted">No approvals in this view.</td></tr>' : list.map(a => `
+              <tr>
+                <td><span class="badge badge-purple">${escapeHtml(a.type)}</span></td>
+                <td>
+                  <strong>${escapeHtml(a.title)}</strong>
+                  <div class="muted">${escapeHtml(a.description)}</div>
+                  ${a.comment ? `<div class="muted">Note: ${escapeHtml(a.comment)}</div>` : ''}
+                </td>
+                <td><strong>${formatMoney(a.amount)}</strong></td>
+                <td>${escapeHtml(a.requesterName)}</td>
+                <td>${escapeHtml(a.approverName)}</td>
+                <td><span class="badge ${a.status === 'Approved' ? 'badge-green' : a.status === 'Rejected' ? 'badge-red' : 'badge-yellow'}">${escapeHtml(a.status)}</span></td>
+                <td>
+                  ${a.status === 'Pending' ? `
+                    <div class="flex">
+                      <button class="btn btn-success btn-sm" onclick="decideApproval('${a.id}','Approved')">Approve</button>
+                      <button class="btn btn-danger btn-sm" onclick="decideApproval('${a.id}','Rejected')">Reject</button>
+                    </div>
+                  ` : '<span class="muted">Closed</span>'}
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+}
+
+function setApprovalFilter(f) { state.approvalFilter = f; renderCurrentPage(); }
+
+function openNewApprovalModal() {
+  openModal('Create & Submit Approval', `
+    <form onsubmit="submitNewApproval(event)">
+      <div class="form-row">
+        <div class="form-group">
+          <label>Type</label>
+          <select id="apr-type"><option>Expense</option><option>Purchase</option><option>Discount</option><option>Leave / OT</option><option>Stock Adjustment</option></select>
+        </div>
+        <div class="form-group"><label>Amount ($)</label><input type="number" step="0.01" id="apr-amount" value="0" /></div>
+      </div>
+      <div class="form-group"><label>Title</label><input type="text" id="apr-title" required /></div>
+      <div class="form-group"><label>Details / Justification</label><textarea id="apr-desc" rows="3"></textarea></div>
+      <div class="form-group">
+        <label>Approver</label>
+        <select id="apr-approver">
+          ${state.users.map(u => `<option value="${u.id}">${escapeHtml(u.name)} (${escapeHtml(u.role)})</option>`).join('')}
+        </select>
+      </div>
+      <button type="submit" class="btn btn-primary btn-full">Submit Approval Request</button>
+    </form>
+  `);
+}
+
+async function submitNewApproval(e) {
+  e.preventDefault();
+  const aid = document.getElementById('apr-approver').value;
+  const approver = state.users.find(u => u.id === aid);
+  const res = await apiRequest('createApproval', {
+    companyId: state.user.companyId,
+    type: document.getElementById('apr-type').value,
+    title: document.getElementById('apr-title').value,
+    amount: document.getElementById('apr-amount').value,
+    description: document.getElementById('apr-desc').value,
+    requesterId: state.user.id,
+    requesterName: state.user.name,
+    approverId: aid,
+    approverName: approver ? approver.name : 'Manager'
+  });
+  if (res.ok) {
+    state.approvals.unshift(res.approval);
+    closeModal();
+    updateBadges();
+    renderCurrentPage();
+    showToast('Approval submitted!', 'success');
+  }
+}
+
+async function decideApproval(approvalId, decision) {
+  const comment = prompt(`Optional comment for ${decision}:`, '') || '';
+  const res = await apiRequest('decideApproval', { approvalId, decision, comment });
+  if (res.ok) {
+    const a = state.approvals.find(x => x.id === approvalId);
+    if (a) { a.status = decision; a.comment = comment; }
+    updateBadges();
+    renderCurrentPage();
+    showToast(`Approval ${decision}`, 'success');
+  }
+}
+
+// ==========================================
+// 5B. ATTENDANCE (CHECK IN/OUT & LEAVE)
+// ==========================================
+
+function normalizeHm(val, fallback) {
+  const s = String(val || '').trim();
+  if (!s) return fallback;
+  if (/^\d{2}:\d{2}$/.test(s)) return s;
+  if (s.includes('T')) {
+    const d = new Date(s);
+    if (!isNaN(d)) {
+      return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    }
+  }
+  return fallback;
+}
+
+function getAttendanceCfg() {
+  const s = state.attendanceSettings || {};
+  let workDays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
+  let holidays = [];
+  try { if (s.workDaysJson) workDays = JSON.parse(s.workDaysJson); } catch (e) {}
+  try { if (s.holidaysJson) holidays = JSON.parse(s.holidaysJson); } catch (e) {}
+  return {
+    zoneLat: s.zoneLat !== undefined && s.zoneLat !== '' ? Number(s.zoneLat) : null,
+    zoneLng: s.zoneLng !== undefined && s.zoneLng !== '' ? Number(s.zoneLng) : null,
+    zoneRadius: Number(s.zoneRadius || 100),
+    workStart: normalizeHm(s.workStart, '08:00'),
+    workEnd: normalizeHm(s.workEnd, '17:00'),
+    graceMinutes: Number(s.graceMinutes || 15),
+    workDays,
+    holidays
+  };
+}
+
+function haversineMeters(lat1, lon1, lat2, lon2) {
+  const R = 6371000;
+  const toRad = (d) => (d * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+}
+
+function renderAttendance() {
+  const cfg = getAttendanceCfg();
+  const today = new Date().toISOString().slice(0, 10);
+  const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const todayDay = dayNames[new Date().getDay()];
+  const todayHoliday = cfg.holidays.find(h => h.date === today);
+  const isWorkDay = cfg.workDays.includes(todayDay) && !todayHoliday;
+
+  const myRecords = state.attendance.filter(r => r.userId === state.user.id);
+  const todayRec = myRecords.find(r => r.date === today);
+  const myLeaves = state.approvals.filter(a => a.requesterId === state.user.id && (a.type === 'Leave' || a.type === 'Leave / OT'));
+
+  const hasZone = cfg.zoneLat !== null && cfg.zoneLng !== null;
+  const gps = state.currentGps || null;
+  let distText = 'Tap Check In / Out to verify GPS location';
+  let insideZone = true;
+  if (hasZone && gps) {
+    const dist = haversineMeters(gps.lat, gps.lng, cfg.zoneLat, cfg.zoneLng);
+    insideZone = dist <= cfg.zoneRadius;
+    distText = insideZone
+      ? `Inside Zone (${dist}m from office • limit ${cfg.zoneRadius}m)`
+      : `Outside Zone (${dist}m away • limit ${cfg.zoneRadius}m)`;
+  } else if (!hasZone) {
+    distText = 'No location zone set (Any location allowed)';
+  }
+
+  const allRecords = state.user.role === 'Admin' ? state.attendance : myRecords;
+
+  return `
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <div class="card-title">Today's Attendance (${escapeHtml(today)} • ${todayDay})</div>
+          <div class="muted">Work Hours: ${escapeHtml(cfg.workStart)} – ${escapeHtml(cfg.workEnd)} • ${todayHoliday ? `🎉 Holiday: ${escapeHtml(todayHoliday.name)}` : (isWorkDay ? 'Working Day' : 'Day Off')}</div>
+        </div>
+        <button type="button" class="btn btn-secondary btn-sm" onclick="openLeaveRequestModal()">+ Request Leave</button>
+      </div>
+
+      <div style="background:var(--surface-alt);border:1px solid var(--border);border-radius:10px;padding:12px;margin-bottom:14px;">
+        <div class="flex-between">
+          <div>
+            <div class="muted">Location Check-In/Out Zone</div>
+            <strong style="color:${insideZone ? 'var(--success)' : 'var(--danger)'};">${escapeHtml(distText)}</strong>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" onclick="refreshAttendanceGps()">📍 Check GPS</button>
+        </div>
+      </div>
+
+      <div class="kpi-grid" style="margin-bottom:14px;">
+        <div class="kpi-card">
+          <div class="kpi-label">Check In</div>
+          <div class="kpi-value" style="font-size:18px;">${todayRec && todayRec.checkInTime ? formatTime(todayRec.checkInTime) : 'Not Yet'}</div>
+          <div class="kpi-sub">${todayRec ? escapeHtml(todayRec.status) : '-'}</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Check Out</div>
+          <div class="kpi-value" style="font-size:18px;">${todayRec && todayRec.checkOutTime ? formatTime(todayRec.checkOutTime) : 'Not Yet'}</div>
+          <div class="kpi-sub">${todayRec && todayRec.checkOutTime ? 'Completed' : '-'}</div>
+        </div>
+      </div>
+
+      <div class="flex">
+        <button type="button" class="btn btn-success" style="flex:1;" ${todayRec && todayRec.checkInTime ? 'disabled' : ''} onclick="handleAttendanceCheck('IN')">
+          ✓ Check In Now
+        </button>
+        <button type="button" class="btn btn-primary" style="flex:1;" ${!todayRec || !todayRec.checkInTime || todayRec.checkOutTime ? 'disabled' : ''} onclick="handleAttendanceCheck('OUT')">
+          ⏹ Check Out Now
+        </button>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-header"><div class="card-title">Attendance History (${allRecords.length})</div></div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Date</th><th>Staff</th><th>In</th><th>Out</th><th>Status</th></tr></thead>
+            <tbody>
+              ${allRecords.length === 0 ? '<tr><td colspan="5" class="muted">No attendance records yet.</td></tr>' : [...allRecords].reverse().slice(0, 20).map(r => `
+                <tr>
+                  <td>${escapeHtml(r.date)}</td>
+                  <td><strong>${escapeHtml(r.userName)}</strong><div class="muted">${escapeHtml(r.staffId || '')}</div></td>
+                  <td>${r.checkInTime ? formatTime(r.checkInTime) : '-'}</td>
+                  <td>${r.checkOutTime ? formatTime(r.checkOutTime) : '-'}</td>
+                  <td><span class="badge ${r.status === 'Late' ? 'badge-yellow' : 'badge-green'}">${escapeHtml(r.status || 'On Time')}</span></td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">My Leave Requests (${myLeaves.length})</div>
+          <button type="button" class="link-btn" onclick="navigate('approvals')">View All Approvals →</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Leave</th><th>Details</th><th>Status</th></tr></thead>
+            <tbody>
+              ${myLeaves.length === 0 ? '<tr><td colspan="3" class="muted">No leave requests submitted.</td></tr>' : myLeaves.map(a => `
+                <tr>
+                  <td><strong>${escapeHtml(a.title)}</strong></td>
+                  <td class="muted">${escapeHtml(a.description)}</td>
+                  <td><span class="badge ${a.status === 'Approved' ? 'badge-green' : a.status === 'Rejected' ? 'badge-red' : 'badge-yellow'}">${escapeHtml(a.status)}</span></td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function getCurrentGpsPosition() {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) return reject(new Error('GPS not supported on this device.'));
+    navigator.geolocation.getCurrentPosition(
+      pos => resolve({ lat: Number(pos.coords.latitude.toFixed(6)), lng: Number(pos.coords.longitude.toFixed(6)) }),
+      err => reject(new Error('Please enable Location / GPS permission on your phone.')),
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  });
+}
+
+async function refreshAttendanceGps() {
+  try {
+    state.currentGps = await getCurrentGpsPosition();
+    renderCurrentPage();
+    showToast('GPS location updated!', 'success');
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+async function handleAttendanceCheck(mode) {
+  const cfg = getAttendanceCfg();
+  const hasZone = cfg.zoneLat !== null && cfg.zoneLng !== null;
+  let gps = { lat: '', lng: '' };
+  try {
+    gps = await getCurrentGpsPosition();
+    state.currentGps = gps;
+  } catch (err) {
+    if (hasZone) return showToast(err.message, 'error');
+  }
+
+  if (hasZone) {
+    const dist = haversineMeters(gps.lat, gps.lng, cfg.zoneLat, cfg.zoneLng);
+    if (dist > cfg.zoneRadius) {
+      return showToast(`You are outside the Check-In/Out zone (${dist}m away, max ${cfg.zoneRadius}m).`, 'error');
+    }
+  }
+
+  const nowDate = new Date();
+  const today = nowDate.toISOString().slice(0, 10);
+  let status = 'On Time';
+  if (mode === 'IN') {
+    const [sh, sm] = cfg.workStart.split(':').map(Number);
+    const limitMins = (sh * 60) + sm + cfg.graceMinutes;
+    const nowMins = nowDate.getHours() * 60 + nowDate.getMinutes();
+    if (nowMins > limitMins) status = 'Late';
+  }
+
+  const res = await apiRequest('checkInOut', {
+    companyId: state.user.companyId,
+    userId: state.user.id,
+    userName: state.user.name,
+    staffId: getStaffId(state.user),
+    date: today,
+    time: nowDate.toISOString(),
+    mode,
+    lat: gps.lat,
+    lng: gps.lng,
+    status
+  });
+  if (!res.ok) return showToast(res.error, 'error');
+  const idx = state.attendance.findIndex(r => r.id === res.record.id);
+  if (idx >= 0) state.attendance[idx] = res.record;
+  else state.attendance.push(res.record);
+  saveLocalCache();
+  renderCurrentPage();
+  showToast(mode === 'IN' ? `Checked In (${status})!` : 'Checked Out!', 'success');
+}
+
+function openLeaveRequestModal() {
+  openModal('Request Leave Approval', `
+    <form onsubmit="submitLeaveRequest(event)">
+      <div class="form-group">
+        <label>Leave Type</label>
+        <select id="leave-type">
+          <option>Annual Leave</option>
+          <option>Sick Leave</option>
+          <option>Personal Leave</option>
+          <option>Unpaid Leave</option>
+        </select>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label>From Date</label><input type="date" id="leave-from" required /></div>
+        <div class="form-group"><label>To Date</label><input type="date" id="leave-to" required /></div>
+      </div>
+      <div class="form-group"><label>Reason</label><textarea id="leave-reason" rows="2" placeholder="Reason for leave..." required></textarea></div>
+      <div class="form-group">
+        <label>Approver</label>
+        <select id="leave-approver">
+          ${state.users.map(u => `<option value="${u.id}">${escapeHtml(u.name)} (${escapeHtml(u.role)})</option>`).join('')}
+        </select>
+      </div>
+      <button type="submit" class="btn btn-primary btn-full">Submit Leave Request</button>
+    </form>
+  `);
+}
+
+async function submitLeaveRequest(e) {
+  e.preventDefault();
+  const aid = document.getElementById('leave-approver').value;
+  const approver = state.users.find(u => u.id === aid);
+  const leaveType = document.getElementById('leave-type').value;
+  const from = document.getElementById('leave-from').value;
+  const to = document.getElementById('leave-to').value;
+  const reason = document.getElementById('leave-reason').value;
+
+  const res = await apiRequest('createApproval', {
+    companyId: state.user.companyId,
+    type: 'Leave',
+    title: `${leaveType} (${from} to ${to})`,
+    amount: 0,
+    description: reason,
+    requesterId: state.user.id,
+    requesterName: state.user.name,
+    approverId: aid,
+    approverName: approver ? approver.name : 'Manager'
+  });
+  if (!res.ok) return showToast(res.error, 'error');
+  state.approvals.unshift(res.approval);
+  saveLocalCache();
+  closeModal();
+  updateBadges();
+  renderCurrentPage();
+  showToast('Leave request submitted to Approvals!', 'success');
+}
+
+// ==========================================
+// 8. PRODUCTS
+// ==========================================
+
+function renderProducts() {
+  return `
+    <div class="card">
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>SKU</th><th>Product Name</th><th>Category</th><th>Unit</th><th>Cost</th><th>Price</th><th>Stock</th><th>Status</th><th>Action</th></tr>
+          </thead>
+          <tbody>
+            ${state.products.map(p => `
+              <tr>
+                <td><code>${escapeHtml(p.sku)}</code></td>
+                <td><strong>${escapeHtml(p.name)}</strong></td>
+                <td>${escapeHtml(p.category)}</td>
+                <td>${escapeHtml(p.unit)}</td>
+                <td>${formatMoney(p.cost)}</td>
+                <td><strong>${formatMoney(p.price)}</strong></td>
+                <td><span class="badge ${Number(p.stock) <= Number(p.reorderLevel) ? 'badge-red' : 'badge-green'}">${p.stock} ${escapeHtml(p.unit)}</span></td>
+                <td><span class="badge badge-blue">${escapeHtml(p.status)}</span></td>
+                <td><button class="btn btn-secondary btn-sm" onclick="openProductModal('${p.id}')">Edit</button></td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+}
+
+function openProductModal(productId = '') {
+  const p = productId ? state.products.find(x => x.id === productId) : null;
+  openModal(p ? 'Edit Product' : 'Add New Product', `
+    <form onsubmit="submitProduct(event, '${productId}')">
+      <div class="form-row">
+        <div class="form-group"><label>SKU</label><input type="text" id="prd-sku" value="${p ? escapeHtml(p.sku) : ''}" required /></div>
+        <div class="form-group"><label>Category</label><input type="text" id="prd-cat" value="${p ? escapeHtml(p.category) : 'General'}" required /></div>
+      </div>
+      <div class="form-group"><label>Product Name</label><input type="text" id="prd-name" value="${p ? escapeHtml(p.name) : ''}" required /></div>
+      <div class="form-row">
+        <div class="form-group"><label>Unit</label><input type="text" id="prd-unit" value="${p ? escapeHtml(p.unit) : 'pcs'}" required /></div>
+        <div class="form-group"><label>Reorder Level</label><input type="number" id="prd-reorder" value="${p ? p.reorderLevel : 5}" required /></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label>Cost ($)</label><input type="number" step="0.01" id="prd-cost" value="${p ? p.cost : 0}" required /></div>
+        <div class="form-group"><label>Sale Price ($)</label><input type="number" step="0.01" id="prd-price" value="${p ? p.price : 0}" required /></div>
+      </div>
+      ${p ? '' : `<div class="form-group"><label>Opening Stock</label><input type="number" id="prd-stock" value="0" /></div>`}
+      <button type="submit" class="btn btn-primary btn-full">Save Product</button>
+    </form>
+  `);
+}
+
+async function submitProduct(e, id) {
+  e.preventDefault();
+  const payload = {
+    id: id || undefined,
+    companyId: state.user.companyId,
+    sku: document.getElementById('prd-sku').value,
+    name: document.getElementById('prd-name').value,
+    category: document.getElementById('prd-cat').value,
+    unit: document.getElementById('prd-unit').value,
+    reorderLevel: document.getElementById('prd-reorder').value,
+    cost: document.getElementById('prd-cost').value,
+    price: document.getElementById('prd-price').value,
+    stock: document.getElementById('prd-stock') ? document.getElementById('prd-stock').value : undefined,
+    status: 'Active'
+  };
+  const res = await apiRequest('saveProduct', payload);
+  if (res.ok) {
+    if (id) {
+      const idx = state.products.findIndex(x => x.id === id);
+      if (idx >= 0) state.products[idx] = res.product;
+    } else {
+      state.products.push(res.product);
+    }
+    closeModal();
+    updateBadges();
+    renderCurrentPage();
+    showToast('Product saved', 'success');
+  }
+}
+
+// ==========================================
+// 6. STOCK CONTROLLER
+// ==========================================
+
+function renderStockController() {
+  const lowStock = state.products.filter(p => Number(p.stock) <= Number(p.reorderLevel));
+  return `
+    ${lowStock.length ? `
+      <div class="card" style="border-color:var(--warning); background:var(--warning-soft);">
+        <strong>⚠ Low Stock Alert (${lowStock.length} items):</strong>
+        ${lowStock.map(p => `<span class="badge badge-red" style="margin-left:6px;">${escapeHtml(p.name)}: ${p.stock} left</span>`).join('')}
+      </div>
+    ` : ''}
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">Current Inventory Levels</div>
+          <button class="btn btn-primary btn-sm" onclick="openStockMovementModal()">+ Stock In / Out</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Product</th><th>Stock</th><th>Reorder</th><th>Quick Action</th></tr></thead>
+            <tbody>
+              ${state.products.map(p => `
+                <tr>
+                  <td><strong>${escapeHtml(p.name)}</strong><div class="muted">${escapeHtml(p.sku)}</div></td>
+                  <td><span class="badge ${Number(p.stock) <= Number(p.reorderLevel) ? 'badge-red' : 'badge-green'}">${p.stock} ${escapeHtml(p.unit)}</span></td>
+                  <td>${p.reorderLevel}</td>
+                  <td><button class="btn btn-secondary btn-sm" onclick="openStockMovementModal('${p.id}')">Adjust</button></td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header"><div class="card-title">Stock Movement Ledger</div></div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Time</th><th>Product</th><th>Type</th><th>Qty</th><th>Stock</th><th>Reason</th></tr></thead>
+            <tbody>
+              ${[...state.stockMovements].reverse().slice(0, 15).map(m => `
+                <tr>
+                  <td class="muted">${formatTime(m.createdAt)}</td>
+                  <td>${escapeHtml(m.productName)}</td>
+                  <td><span class="badge ${m.type === 'IN' ? 'badge-green' : m.type === 'OUT' ? 'badge-red' : 'badge-blue'}">${m.type}</span></td>
+                  <td>${m.qty}</td>
+                  <td>${m.previousStock} → <strong>${m.newStock}</strong></td>
+                  <td class="muted">${escapeHtml(m.reason)}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function openStockMovementModal(productId = '') {
+  openModal('Record Stock Movement', `
+    <form onsubmit="submitStockMovement(event)">
+      <div class="form-group">
+        <label>Product</label>
+        <select id="stk-product">
+          ${state.products.map(p => `<option value="${p.id}" ${p.id === productId ? 'selected' : ''}>${escapeHtml(p.name)} (Current: ${p.stock})</option>`).join('')}
+        </select>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label>Movement Type</label>
+          <select id="stk-type">
+            <option value="IN">Stock IN (Receive)</option>
+            <option value="OUT">Stock OUT (Issue/Damage)</option>
+            <option value="ADJUST">Set Exact Count</option>
+          </select>
+        </div>
+        <div class="form-group"><label>Quantity</label><input type="number" id="stk-qty" min="0" required /></div>
+      </div>
+      <div class="form-group"><label>Reason / Reference</label><input type="text" id="stk-reason" placeholder="PO-2026-01 or Physical Count" required /></div>
+      <button type="submit" class="btn btn-primary btn-full">Apply Stock Update</button>
+    </form>
+  `);
+}
+
+async function submitStockMovement(e) {
+  e.preventDefault();
+  const res = await apiRequest('recordStockMovement', {
+    companyId: state.user.companyId,
+    productId: document.getElementById('stk-product').value,
+    type: document.getElementById('stk-type').value,
+    qty: document.getElementById('stk-qty').value,
+    reason: document.getElementById('stk-reason').value,
+    actorName: state.user.name
+  });
+  if (res.ok) {
+    const idx = state.products.findIndex(p => p.id === res.product.id);
+    if (idx >= 0) state.products[idx] = res.product;
+    state.stockMovements.push(res.movement);
+    closeModal();
+    updateBadges();
+    renderCurrentPage();
+    showToast('Stock updated', 'success');
+  }
+}
+
+// ==========================================
+// 7. SALE ORDER (6-STAGE PIPELINE)
+// ==========================================
+
+function renderSaleOrders() {
+  const stageTabs = ['All', 'AccountCheck', 'WarehouseCheck', 'LogisticsRoute', 'DeliveryStart', 'POD', 'Completed'];
+  const orders = state.saleOrders.filter(o => state.orderFilter === 'All' || o.stage === state.orderFilter);
+
+  return `
+    <div class="pill-tabs">
+      ${stageTabs.map(s => `<button class="pill-tab ${state.orderFilter === s ? 'active' : ''}" onclick="setOrderFilter('${s}')">${s}</button>`).join('')}
+    </div>
+
+    ${orders.length === 0 ? '<div class="card"><p class="muted">No sale orders in this stage.</p></div>' : orders.map(o => {
+      const items = JSON.parse(o.itemsJson || '[]');
+      const currentIdx = ORDER_STAGES.findIndex(s => s.key === o.stage);
+      return `
+        <div class="card">
+          <div class="flex-between">
+            <div>
+              <strong style="font-size:15px;">${escapeHtml(o.orderNo)} — ${escapeHtml(o.customerName)}</strong>
+              <div class="muted">📞 ${escapeHtml(o.customerPhone)} • 📍 ${escapeHtml(o.customerAddress)} • By ${escapeHtml(o.createdBy)}</div>
+            </div>
+            <div style="text-align:right;">
+              <strong style="font-size:16px;">${formatMoney(o.totalAmount)}</strong>
+              <div><span class="badge badge-blue">${escapeHtml(o.stage)}</span></div>
+            </div>
+          </div>
+
+          <div class="stepper">
+            ${ORDER_STAGES.map((st, idx) => `
+              <div class="step-item ${idx < currentIdx || o.stage === 'Completed' ? 'done' : idx === currentIdx ? 'current' : ''}">
+                ${st.label}
+              </div>
+            `).join('')}
+          </div>
+
+          <div class="muted mb-1">
+            Items: ${items.map(i => `${escapeHtml(i.name)} × ${i.qty}`).join(', ')}
+            ${o.routeInfo ? ` • 🚚 ${escapeHtml(o.routeInfo)} (${escapeHtml(o.driverName)})` : ''}
+          </div>
+
+          <div class="flex-between mt-1">
+            <button class="btn btn-ghost btn-sm" onclick="viewOrderHistory('${o.id}')">View Stage Log</button>
+            <div>${renderOrderStageAction(o)}</div>
+          </div>
+        </div>
+      `;
+    }).join('')}
+  `;
+}
+
+function setOrderFilter(s) { state.orderFilter = s; renderCurrentPage(); }
+
+function renderOrderStageAction(o) {
+  switch (o.stage) {
+    case 'AccountCheck':
+      return `<button class="btn btn-primary btn-sm" onclick="advanceOrderSimple('${o.id}','AccountCheck','WarehouseCheck','Accountant verified product & payment')">✓ Account Approve → Warehouse</button>`;
+    case 'WarehouseCheck':
+      return `<button class="btn btn-primary btn-sm" onclick="openWarehouseCheckModal('${o.id}')">📦 Warehouse Check Stock</button>`;
+    case 'LogisticsRoute':
+      return `<button class="btn btn-primary btn-sm" onclick="openLogisticsModal('${o.id}')">🗺 Assign Route &amp; Driver</button>`;
+    case 'DeliveryStart':
+      return `<button class="btn btn-success btn-sm" onclick="advanceOrderSimple('${o.id}','DeliveryStart','POD','Delivery team started route')">🚚 Delivery Team Start</button>`;
+    case 'POD':
+      return `<button class="btn btn-success btn-sm" onclick="openPodModal('${o.id}')">✍ Complete POD</button>`;
+    default:
+      return `<span class="badge badge-green">✓ Delivered (POD Complete)</span>`;
+  }
+}
+
+function openNewOrderModal() {
+  openModal('Sale Start Order', `
+    <form onsubmit="submitNewOrder(event)">
+      <div class="form-row">
+        <div class="form-group"><label>Customer Name</label><input type="text" id="ord-cust" required /></div>
+        <div class="form-group"><label>Phone</label><input type="text" id="ord-phone" required /></div>
+      </div>
+      <div class="form-group"><label>Delivery Address</label><input type="text" id="ord-addr" required /></div>
+      <div class="form-group">
+        <label>Select Product</label>
+        <div class="flex">
+          <select id="ord-prod" style="flex:2;">
+            ${state.products.map(p => `<option value="${p.id}">${escapeHtml(p.name)} (${formatMoney(p.price)} | Stock: ${p.stock})</option>`).join('')}
+          </select>
+          <input type="number" id="ord-qty" value="1" min="1" style="width:80px;" />
+          <button type="button" class="btn btn-secondary btn-sm" onclick="addOrderLineItem()">+ Add</button>
+        </div>
+      </div>
+      <div id="ord-items-preview" class="mb-2 muted">No items added yet.</div>
+      <button type="submit" class="btn btn-primary btn-full">Submit Order → Account Check</button>
+    </form>
+  `);
+  window._draftOrderItems = [];
+}
+
+function addOrderLineItem() {
+  const pid = document.getElementById('ord-prod').value;
+  const qty = Number(document.getElementById('ord-qty').value || 1);
+  const p = state.products.find(x => x.id === pid);
+  if (!p) return;
+  window._draftOrderItems.push({ productId: p.id, name: p.name, qty, price: Number(p.price) });
+  const total = window._draftOrderItems.reduce((s, i) => s + i.qty * i.price, 0);
+  document.getElementById('ord-items-preview').innerHTML = window._draftOrderItems.map(i =>
+    `<div>• ${escapeHtml(i.name)} × ${i.qty} = ${formatMoney(i.qty * i.price)}</div>`
+  ).join('') + `<strong class="mt-1" style="display:block;color:var(--text);">Total: ${formatMoney(total)}</strong>`;
+}
+
+async function submitNewOrder(e) {
+  e.preventDefault();
+  if (!window._draftOrderItems || window._draftOrderItems.length === 0) {
+    return showToast('Please click "+ Add" to add at least one product.', 'error');
+  }
+  const res = await apiRequest('createSaleOrder', {
+    companyId: state.user.companyId,
+    customerName: document.getElementById('ord-cust').value,
+    customerPhone: document.getElementById('ord-phone').value,
+    customerAddress: document.getElementById('ord-addr').value,
+    items: window._draftOrderItems,
+    createdBy: state.user.name
+  });
+  if (res.ok) {
+    state.saleOrders.unshift(res.order);
+    closeModal();
+    updateBadges();
+    renderCurrentPage();
+    showToast('Sale Order ' + res.order.orderNo + ' started!', 'success');
+  }
+}
+
+async function advanceOrderSimple(orderId, completedStage, nextStage, note) {
+  const res = await apiRequest('advanceSaleOrder', {
+    orderId, completedStage, nextStage, note, actorName: state.user.name
+  });
+  if (res.ok) {
+    await syncFromBackend(false);
+    showToast('Order moved to ' + nextStage, 'success');
+  }
+}
+
+function openWarehouseCheckModal(orderId) {
+  const o = state.saleOrders.find(x => x.id === orderId);
+  const items = JSON.parse(o.itemsJson || '[]');
+  const rows = items.map(it => {
+    const p = state.products.find(x => x.id === it.productId);
+    const avail = p ? Number(p.stock) : 0;
+    const ok = avail >= Number(it.qty);
+    return `<tr><td>${escapeHtml(it.name)}</td><td>${it.qty}</td><td>${avail}</td><td><span class="badge ${ok ? 'badge-green' : 'badge-red'}">${ok ? 'In Stock' : 'Low'}</span></td></tr>`;
+  }).join('');
+
+  openModal('Warehouse Stock Check — ' + o.orderNo, `
+    <table><thead><tr><th>Product</th><th>Ordered</th><th>Available</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table>
+    <p class="muted mt-2">Confirming will deduct ordered quantities from Stock Controller and forward to Logistics.</p>
+    <button class="btn btn-primary btn-full mt-2" onclick="confirmWarehouseCheck('${o.id}')">Confirm Stock &amp; Send to Logistics</button>
+  `);
+}
+
+async function confirmWarehouseCheck(orderId) {
+  const res = await apiRequest('advanceSaleOrder', {
+    orderId, completedStage: 'WarehouseCheck', nextStage: 'LogisticsRoute',
+    deductStock: true, note: 'Warehouse verified & deducted stock', actorName: state.user.name
+  });
+  if (res.ok) {
+    closeModal();
+    await syncFromBackend(false);
+    showToast('Stock deducted & sent to Logistics', 'success');
+  }
+}
+
+function openLogisticsModal(orderId) {
+  const drivers = state.users;
+  openModal('Logistics Route & Driver Assignment', `
+    <form onsubmit="submitLogisticsRoute(event, '${orderId}')">
+      <div class="form-group"><label>Route / Zone &amp; Vehicle</label><input type="text" id="log-route" placeholder="Route B — Toul Kork (Truck 01)" required /></div>
+      <div class="form-group">
+        <label>Assign Delivery Driver</label>
+        <select id="log-driver">
+          ${drivers.map(u => `<option value="${u.id}">${escapeHtml(u.name)} (${escapeHtml(u.role)})</option>`).join('')}
+        </select>
+      </div>
+      <button type="submit" class="btn btn-primary btn-full">Dispatch to Delivery Team</button>
+    </form>
+  `);
+}
+
+async function submitLogisticsRoute(e, orderId) {
+  e.preventDefault();
+  const did = document.getElementById('log-driver').value;
+  const driver = state.users.find(u => u.id === did);
+  const routeInfo = document.getElementById('log-route').value;
+  const res = await apiRequest('advanceSaleOrder', {
+    orderId, completedStage: 'LogisticsRoute', nextStage: 'DeliveryStart',
+    routeInfo, driverId: did, driverName: driver ? driver.name : 'Driver',
+    note: 'Assigned ' + routeInfo, actorName: state.user.name
+  });
+  if (res.ok) {
+    closeModal();
+    await syncFromBackend(false);
+    showToast('Route assigned to ' + (driver ? driver.name : 'Driver'), 'success');
+  }
+}
+
+function viewOrderHistory(orderId) {
+  const o = state.saleOrders.find(x => x.id === orderId);
+  const hist = JSON.parse(o.stageHistoryJson || '[]');
+  openModal('Stage History — ' + o.orderNo, hist.map(h => `
+    <div style="padding:8px 0; border-bottom:1px solid var(--border);">
+      <div class="flex-between"><strong>${escapeHtml(h.stage)}</strong><span class="muted">${formatTime(h.at)}</span></div>
+      <div class="muted">${escapeHtml(h.actor)} — ${escapeHtml(h.note)}</div>
+    </div>
+  `).join(''));
+}
+
+// ==========================================
+// 9. DELIVERY & POD (WITH SIGNATURE PAD)
+// ==========================================
+
+function renderDelivery() {
+  return `
+    <div class="card">
+      <div class="card-header"><div class="card-title">Assigned Deliveries &amp; Proof of Delivery (POD)</div></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Order</th><th>Customer &amp; Address</th><th>Route</th><th>Driver</th><th>Status</th><th>Action</th></tr></thead>
+          <tbody>
+            ${state.deliveries.length === 0 ? '<tr><td colspan="6" class="muted">No deliveries dispatched yet.</td></tr>' : state.deliveries.map(d => `
+              <tr>
+                <td><strong>${escapeHtml(d.orderNo)}</strong></td>
+                <td>
+                  <strong>${escapeHtml(d.customerName)}</strong> (${escapeHtml(d.customerPhone)})
+                  <div class="muted">${escapeHtml(d.customerAddress)}</div>
+                </td>
+                <td>${escapeHtml(d.routeInfo)}</td>
+                <td>${escapeHtml(d.driverName)}</td>
+                <td><span class="badge ${d.status === 'Delivered' ? 'badge-green' : d.status === 'In Transit' ? 'badge-blue' : 'badge-yellow'}">${escapeHtml(d.status)}</span></td>
+                <td>
+                  ${d.status === 'Assigned' ? `<button class="btn btn-primary btn-sm" onclick="advanceOrderSimple('${d.orderId}','DeliveryStart','POD','Delivery started')">Start Delivery</button>` : ''}
+                  ${d.status === 'In Transit' ? `<button class="btn btn-success btn-sm" onclick="openPodModal('${d.orderId}')">Submit POD</button>` : ''}
+                  ${d.status === 'Delivered' ? `<span class="muted">Signed by ${escapeHtml(d.podRecipient || 'Customer')}</span>` : ''}
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+}
+
+function openPodModal(orderId) {
+  const o = state.saleOrders.find(x => x.id === orderId);
+  openModal('Proof of Delivery (POD) — ' + o.orderNo, `
+    <form onsubmit="submitPod(event, '${orderId}')">
+      <div class="form-group"><label>Recipient Name</label><input type="text" id="pod-recipient" placeholder="Name of person receiving goods" required /></div>
+      <div class="form-group"><label>Delivery Notes / Condition</label><textarea id="pod-notes" rows="2" placeholder="All items received in good condition"></textarea></div>
+      <div class="form-group">
+        <div class="flex-between mb-1"><label style="margin:0;">Customer Signature</label><button type="button" class="link-btn" onclick="clearSigPad()">Clear</button></div>
+        <canvas id="sig-canvas" class="sig-pad" width="460" height="130"></canvas>
+      </div>
+      <button type="submit" class="btn btn-success btn-full">Confirm Delivery &amp; Save POD</button>
+    </form>
+  `);
+  initSigPad();
+}
+
+function initSigPad() {
+  const canvas = document.getElementById('sig-canvas');
+  if (!canvas) return;
+  const ctx = canvas.getContext('2d');
+  ctx.lineWidth = 2; ctx.lineCap = 'round'; ctx.strokeStyle = '#0f172a';
+  let drawing = false;
+  const pos = (e) => {
+    const r = canvas.getBoundingClientRect();
+    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+    return { x: (clientX - r.left) * (canvas.width / r.width), y: (clientY - r.top) * (canvas.height / r.height) };
+  };
+  const start = (e) => { drawing = true; const p = pos(e); ctx.beginPath(); ctx.moveTo(p.x, p.y); };
+  const move = (e) => { if (!drawing) return; e.preventDefault(); const p = pos(e); ctx.lineTo(p.x, p.y); ctx.stroke(); };
+  const end = () => { drawing = false; };
+  canvas.addEventListener('mousedown', start); canvas.addEventListener('mousemove', move); window.addEventListener('mouseup', end);
+  canvas.addEventListener('touchstart', start); canvas.addEventListener('touchmove', move); canvas.addEventListener('touchend', end);
+}
+
+function clearSigPad() {
+  const canvas = document.getElementById('sig-canvas');
+  if (canvas) canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
+}
+
+async function submitPod(e, orderId) {
+  e.preventDefault();
+  const canvas = document.getElementById('sig-canvas');
+  const pod = {
+    recipient: document.getElementById('pod-recipient').value,
+    notes: document.getElementById('pod-notes').value,
+    signature: canvas ? canvas.toDataURL('image/png') : ''
+  };
+  const res = await apiRequest('advanceSaleOrder', {
+    orderId, completedStage: 'POD', nextStage: 'Completed',
+    pod, note: 'POD signed by ' + pod.recipient, actorName: state.user.name
+  });
+  if (res.ok) {
+    closeModal();
+    await syncFromBackend(false);
+    showToast('POD saved & Order Delivered!', 'success');
+  }
+}
+
+// ==========================================
+// 2. COMPANY & INVITES
+// ==========================================
+
+function renderCompany() {
+  if (state.user.role !== 'Admin') {
+    return '<div class="card"><p class="muted">Only Admin can access Company &amp; Invites.</p></div>';
+  }
+  const comp = state.company;
+  const pendingInvites = state.invites.filter(i => i.status === 'Pending').length;
+  return `
+    <div class="card">
+      <div class="card-header">
+        <div class="flex">
+          <div class="brand-logo sm">🏢</div>
+          <div>
+            <div class="card-title">${escapeHtml(comp ? comp.name : 'No Company Connected')}</div>
+            <div class="muted">Company Information</div>
+          </div>
+        </div>
+        <span class="badge ${comp ? 'badge-green' : 'badge-yellow'}">${comp ? 'Active Workspace' : 'Not Linked'}</span>
+      </div>
+      <div class="kpi-grid" style="margin-bottom:0;">
+        <div class="kpi-card" style="background:var(--surface-alt);">
+          <div class="kpi-label">Company Name</div>
+          <div style="font-weight:700;font-size:15px;margin-top:4px;">${escapeHtml(comp ? comp.name : '-')}</div>
+          <div class="kpi-sub">ID: <code>${escapeHtml(comp ? comp.id : (state.user.companyId || '-'))}</code></div>
+        </div>
+        <div class="kpi-card" style="background:var(--surface-alt);">
+          <div class="kpi-label">Owner Gmail</div>
+          <div style="font-weight:700;font-size:14px;margin-top:4px;">${escapeHtml(comp ? comp.ownerEmail : '-')}</div>
+          <div class="kpi-sub">Created: ${escapeHtml(comp ? formatTime(comp.createdAt) : '-')}</div>
+        </div>
+        <div class="kpi-card" style="background:var(--surface-alt);">
+          <div class="kpi-label">Team &amp; Invites</div>
+          <div style="font-weight:700;font-size:15px;margin-top:4px;">${state.users.length} Members</div>
+          <div class="kpi-sub">${pendingInvites} pending invite(s)</div>
+        </div>
+        <div class="kpi-card" style="background:var(--surface-alt);">
+          <div class="kpi-label">Your Access</div>
+          <div style="font-weight:700;font-size:15px;margin-top:4px;">${escapeHtml(state.user.role)}</div>
+          <div class="kpi-sub">Dept: ${escapeHtml(state.user.department)}</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <div class="card-title">Team Members (${state.users.length})</div>
+        <div class="flex">
+          ${state.user.role === 'Admin' ? `<button class="btn btn-secondary btn-sm" onclick="openGenerateCodeModal()">🔑 Generate Code Invite</button>` : ''}
+          <button class="btn btn-primary btn-sm" onclick="openInviteModal()">+ Invite via Gmail</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Name</th><th>Gmail</th><th>Role</th><th>Department</th></tr></thead>
+          <tbody>
+            ${state.users.map(u => `
+              <tr>
+                <td><strong>${escapeHtml(u.name)}</strong></td>
+                <td>${escapeHtml(u.email)}</td>
+                <td><span class="badge badge-blue">${escapeHtml(u.role)}</span></td>
+                <td>${escapeHtml(u.department)}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+}
+
+function openGenerateCodeModal() {
+  if (state.user.role !== 'Admin') {
+    return showToast('Only Admin can generate invite codes.', 'error');
+  }
+  openModal('Generate One-Time Invite Code', `
+    <form id="gen-code-form" onsubmit="submitGenerateCode(event)">
+      <p class="muted mb-2">Each generated code can only be used <strong>once</strong> (1 user = 1 code) and expires after the selected time limit.</p>
+      <div class="form-row">
+        <div class="form-group">
+          <label>Department</label>
+          <select id="gen-code-dept">${DEPARTMENTS.map(d => `<option>${d}</option>`).join('')}</select>
+        </div>
+        <div class="form-group">
+          <label>Time Limit to Join</label>
+          <select id="gen-code-limit">
+            <option value="15">15 Minutes</option>
+            <option value="30">30 Minutes</option>
+            <option value="60" selected>1 Hour</option>
+            <option value="1440">24 Hours</option>
+            <option value="10080">7 Days</option>
+          </select>
+        </div>
+      </div>
+      <button type="submit" class="btn btn-primary btn-full">🔑 Generate Invite Code</button>
+    </form>
+    <div id="gen-code-result" class="hidden mt-2" style="background:var(--primary-soft);border:1px solid var(--primary);padding:14px;border-radius:10px;text-align:center;">
+      <div class="muted">One-Time Invite Code</div>
+      <div id="gen-code-value" style="font-size:22px;font-weight:800;letter-spacing:2px;margin:6px 0;color:var(--primary);"></div>
+      <div id="gen-code-expiry" class="muted mb-2"></div>
+      <button type="button" class="btn btn-primary btn-sm" onclick="copyGeneratedCode()">📋 Copy Code</button>
+    </div>
+  `);
+}
+
+async function submitGenerateCode(e) {
+  e.preventDefault();
+  const res = await apiRequest('createInvite', {
+    codeOnly: true,
+    companyId: state.user.companyId,
+    companyName: state.company ? state.company.name : 'Company',
+    department: document.getElementById('gen-code-dept').value,
+    expiresMinutes: Number(document.getElementById('gen-code-limit').value),
+    invitedBy: state.user.name
+  });
+  if (!res.ok) {
+    if (res.error && res.error.includes('@gmail.com')) {
+      return showToast('Please update & re-deploy Code.gs in Apps Script (Settings → Google Sheet Sync → Copy Code.gs) to enable code-only invites.', 'error');
+    }
+    return showToast(res.error, 'error');
+  }
+  state.invites.push(res.invite);
+  document.getElementById('gen-code-value').textContent = res.invite.token;
+  document.getElementById('gen-code-expiry').textContent = 'Expires: ' + formatTime(res.invite.expiresAt) + ' • Single-use only';
+  document.getElementById('gen-code-result').classList.remove('hidden');
+  showToast('One-time invite code generated!', 'success');
+}
+
+async function copyGeneratedCode() {
+  const code = document.getElementById('gen-code-value').textContent;
+  try {
+    await navigator.clipboard.writeText(code);
+    showToast('Invite code copied: ' + code, 'success');
+  } catch (e) {
+    showToast('Code: ' + code, 'info');
+  }
+}
+
+function openInviteModal() {
+  openModal('Invite Teammate to Company', `
+    <form onsubmit="submitInvite(event)">
+      <div class="form-group"><label>Teammate Gmail (@gmail.com)</label><input type="email" id="inv-email" placeholder="colleague@gmail.com" required /></div>
+      <div class="form-row">
+        <div class="form-group"><label>Role</label><select id="inv-role">${ROLES.map(r => `<option>${r}</option>`).join('')}</select></div>
+        <div class="form-group"><label>Department</label><select id="inv-dept">${DEPARTMENTS.map(d => `<option>${d}</option>`).join('')}</select></div>
+      </div>
+      <button type="submit" class="btn btn-primary btn-full">Generate Invite &amp; Send Gmail</button>
+    </form>
+  `);
+}
+
+async function submitInvite(e) {
+  e.preventDefault();
+  const res = await apiRequest('createInvite', {
+    companyId: state.user.companyId,
+    companyName: state.company ? state.company.name : 'Company',
+    email: document.getElementById('inv-email').value,
+    role: document.getElementById('inv-role').value,
+    department: document.getElementById('inv-dept').value,
+    invitedBy: state.user.name
+  });
+  if (!res.ok) return showToast(res.error, 'error');
+  state.invites.push(res.invite);
+  closeModal();
+  renderCurrentPage();
+  showToast('Invite created! Code: ' + res.invite.token, 'success');
+}
+
+function openJoinCompanyModal() {
+  openModal('Join Another Company', `
+    <form onsubmit="submitJoinCompany(event)">
+      <div class="form-group"><label>Invite Code</label><input type="text" id="join-token" placeholder="INV-XXXXXX" required /></div>
+      <button type="submit" class="btn btn-primary btn-full">Join Company</button>
+    </form>
+  `);
+}
+
+async function submitJoinCompany(e) {
+  e.preventDefault();
+  const res = await apiRequest('acceptInvite', {
+    userId: state.user.id,
+    token: document.getElementById('join-token').value
+  });
+  if (!res.ok) return showToast(res.error, 'error');
+  state.user = res.user;
+  localStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify(res.user));
+  closeModal();
+  await enterApp();
+  showToast('Joined company!', 'success');
+}
+
+// ==========================================
+// SETTINGS & VIEW USERS
+// ==========================================
+
+function setSettingsTab(tab) {
+  state.settingsTab = tab;
+  renderCurrentPage();
+}
+
+function renderSettings() {
+  const isAdmin = state.user.role === 'Admin';
+  let activeTab = state.settingsTab || (isAdmin ? 'users' : 'profile');
+  if (!isAdmin && activeTab !== 'profile') activeTab = 'profile';
+  const q = (state.userSearch || '').toLowerCase();
+  const filteredUsers = state.users.filter(u =>
+    !q ||
+    (u.name || '').toLowerCase().includes(q) ||
+    (u.email || '').toLowerCase().includes(q) ||
+    (u.role || '').toLowerCase().includes(q) ||
+    (u.department || '').toLowerCase().includes(q)
+  );
+
+  let contentHtml = '';
+  if (activeTab === 'users' && isAdmin) {
+    contentHtml = `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-title">View Users (${filteredUsers.length} / ${state.users.length})</div>
+            <div class="muted">View company users, roles, departments, and account status</div>
+          </div>
+          <div class="flex">
+            <input type="text" id="user-search-input" value="${escapeHtml(state.userSearch || '')}"
+              oninput="filterUsersList(this.value)" placeholder="Search name, Gmail, role..."
+              style="padding:7px 11px; border:1px solid var(--border); border-radius:8px; font-size:13px; width:230px;" />
+            <button class="btn btn-primary btn-sm" onclick="openInviteModal()">+ Invite User</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>User</th>
+                <th>Gmail</th>
+                <th>Role</th>
+                <th>Department</th>
+                <th>Status</th>
+                <th>Joined</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${filteredUsers.length === 0 ? '<tr><td colspan="7" class="muted">No matching users found.</td></tr>' : filteredUsers.map(u => `
+                <tr>
+                  <td>
+                    <div class="flex">
+                      <div class="avatar" style="width:30px;height:30px;font-size:12px;">${escapeHtml((u.name || 'U')[0].toUpperCase())}</div>
+                      <div>
+                        <strong>${escapeHtml(u.name)}</strong>
+                        ${u.id === state.user.id ? '<span class="badge badge-blue" style="margin-left:4px;">You</span>' : ''}
+                        <div class="muted"><code>${escapeHtml(getStaffId(u))}</code></div>
+                      </div>
+                    </div>
+                  </td>
+                  <td>${escapeHtml(u.email)}</td>
+                  <td><span class="badge badge-purple">${escapeHtml(u.role)}</span></td>
+                  <td>${escapeHtml(u.department)}</td>
+                  <td><span class="badge ${u.status === 'Inactive' ? 'badge-red' : 'badge-green'}">${escapeHtml(u.status || 'Active')}</span></td>
+                  <td class="muted">${formatTime(u.createdAt)}</td>
+                  <td>
+                    <div class="flex">
+                      <button class="btn btn-secondary btn-sm" onclick="openViewUserModal('${u.id}')">View</button>
+                      ${state.user.role === 'Admin' ? `<button class="btn btn-ghost btn-sm" onclick="openEditUserModal('${u.id}')">Edit</button>` : ''}
+                    </div>
+                  </td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  } else if (activeTab === 'profile') {
+    contentHtml = `
+      <div class="card">
+        <div class="card-header"><div class="card-title">My Profile &amp; Menu Layout</div></div>
+        <div style="display:flex;align-items:center;gap:14px;margin-bottom:14px;">
+          <span ${state.user.avatarUrl ? `style="cursor:pointer;" onclick="openMediaFullModal('image','${state.user.avatarUrl}')" title="Click to view full photo"` : ''}>${renderAvatar(state.user, 56, 20)}</span>
+          <div style="flex:1;">
+            <strong style="font-size:16px;">${escapeHtml(state.user.name)}</strong>
+            <div class="muted">${escapeHtml(state.user.email)}</div>
+          </div>
+          <div>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="openAvatarCropModal()">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+              <span>Upload Photo</span>
+            </button>
+          </div>
+        </div>
+        <div class="muted">Staff ID: <code style="color:var(--primary);font-weight:700;">${escapeHtml(getStaffId(state.user))}</code></div>
+        <div class="muted mt-1">Company: <strong style="color:var(--text);">${escapeHtml(state.company ? state.company.name : '-')}</strong></div>
+        <div class="muted mt-1">Role: <strong style="color:var(--text);">${escapeHtml(state.user.role)}</strong> • Department: <strong style="color:var(--text);">${escapeHtml(state.user.department)}</strong></div>
+        <div class="muted mt-1">Date Joined: <strong style="color:var(--text);">${escapeHtml(formatTime(state.user.joinedAt || state.user.createdAt))}</strong></div>
+        <div class="muted mt-1">Device Using: <strong style="color:var(--text);">${escapeHtml(state.user.activeDevice || getDeviceInfo())}</strong> <span class="badge badge-green" style="margin-left:4px;">1-Device Active</span></div>
+        <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border);">
+          <div class="muted mb-1" style="font-weight:600;">Menu Dock Position</div>
+          <div class="flex">
+            <button type="button" class="btn ${(localStorage.getItem('sc_sidebar_side') || 'left') === 'left' ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="setSidebarSide('left')">◧ Dock Left</button>
+            <button type="button" class="btn ${localStorage.getItem('sc_sidebar_side') === 'right' ? 'btn-primary' : 'btn-secondary'} btn-sm" onclick="setSidebarSide('right')">◨ Dock Right</button>
+          </div>
+        </div>
+      </div>
+    `;
+  } else if (activeTab === 'attendance' && isAdmin) {
+    const cfg = getAttendanceCfg();
+    const allDays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    contentHtml = `
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">Attendance Settings (Location, Time, Work Days &amp; Holidays)</div>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="fillAttendanceCurrentLocation()">📍 Use Current Location</button>
+        </div>
+        <form onsubmit="saveAttendanceSettingsForm(event)">
+          <div class="form-row">
+            <div class="form-group"><label>Zone Latitude</label><input type="text" id="att-zone-lat" value="${cfg.zoneLat !== null ? cfg.zoneLat : ''}" placeholder="e.g. 11.556374" /></div>
+            <div class="form-group"><label>Zone Longitude</label><input type="text" id="att-zone-lng" value="${cfg.zoneLng !== null ? cfg.zoneLng : ''}" placeholder="e.g. 104.928209" /></div>
+          </div>
+          <div class="form-row">
+            <div class="form-group"><label>Allowed Radius (meters)</label><input type="number" id="att-zone-radius" value="${cfg.zoneRadius}" min="10" /></div>
+            <div class="form-group"><label>Late Grace (minutes)</label><input type="number" id="att-grace" value="${cfg.graceMinutes}" min="0" /></div>
+          </div>
+          <div class="form-row">
+            <div class="form-group"><label>Work Start Time</label><input type="time" id="att-work-start" value="${escapeHtml(cfg.workStart)}" /></div>
+            <div class="form-group"><label>Work End Time</label><input type="time" id="att-work-end" value="${escapeHtml(cfg.workEnd)}" /></div>
+          </div>
+          <div class="form-group">
+            <label>Working Days</label>
+            <div class="flex" style="flex-wrap:wrap;gap:10px;">
+              ${allDays.map(d => `
+                <label style="display:inline-flex;align-items:center;gap:4px;font-weight:500;cursor:pointer;">
+                  <input type="checkbox" class="att-workday-cb" value="${d}" ${cfg.workDays.includes(d) ? 'checked' : ''} style="width:auto;" /> ${d}
+                </label>
+              `).join('')}
+            </div>
+          </div>
+          <button type="submit" class="btn btn-primary btn-sm">Save Attendance Settings</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <div class="card-header"><div class="card-title">Company Holidays (${cfg.holidays.length})</div></div>
+        <form class="flex mb-2" style="flex-wrap:wrap;" onsubmit="addAttendanceHoliday(event)">
+          <input type="date" id="att-hol-date" required style="padding:7px 10px;border:1px solid var(--border);border-radius:8px;" />
+          <input type="text" id="att-hol-name" placeholder="Holiday name (e.g. Khmer New Year)" required style="flex:1;min-width:160px;padding:7px 10px;border:1px solid var(--border);border-radius:8px;" />
+          <button type="submit" class="btn btn-secondary btn-sm">+ Add Holiday</button>
+        </form>
+        ${cfg.holidays.length === 0 ? '<p class="muted">No holidays added.</p>' : cfg.holidays.map((h, i) => `
+          <div class="flex-between" style="padding:7px 0;border-bottom:1px solid var(--border);">
+            <span><strong>${escapeHtml(h.date)}</strong> — ${escapeHtml(h.name)}</span>
+            <button type="button" class="btn btn-ghost btn-sm danger" onclick="removeAttendanceHoliday(${i})">Remove</button>
+          </div>
+        `).join('')}
+      </div>
+    `;
+  } else if (activeTab === 'drive' && isAdmin) {
+    const isSheetConnected = Boolean(state.sheetUrl);
+    const hasCustomFolder = Boolean(state.driveFolderId);
+    contentHtml = `
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">Google Drive Connection (Chat Media)</div>
+          <span class="badge ${isSheetConnected ? 'badge-green' : 'badge-yellow'}">
+            ${isSheetConnected ? '✓ Auto-Connected' : 'Waiting for Sheet Sync'}
+          </span>
+        </div>
+        ${isSheetConnected ? `
+          <p class="muted mb-2">
+            Google Drive is <strong>automatically connected</strong> through your Google Apps Script. Chat images, videos, and voice notes are saved to <strong>${hasCustomFolder ? 'Custom Folder (' + escapeHtml(state.driveFolderId) + ')' : 'Small Company Chat Media'}</strong>.
+          </p>
+        ` : `
+          <p class="muted mb-2">Connect <strong>Google Sheet Sync</strong> first — Google Drive will auto-connect automatically.</p>
+        `}
+        <form onsubmit="saveDriveFolderInline(event)">
+          <div class="form-group">
+            <label>Custom Google Drive Folder URL or ID <span class="muted">(optional)</span></label>
+            <input type="text" id="inline-drive-folder" value="${escapeHtml(state.driveFolderId)}" placeholder="Leave blank for automatic folder: Small Company Chat Media" />
+          </div>
+          <div class="flex">
+            <button type="submit" class="btn ${isSheetConnected ? 'btn-success' : 'btn-primary'} btn-sm">
+              ${isSheetConnected ? '✓ Auto-Connected (Save Folder)' : 'Save Folder'}
+            </button>
+            ${hasCustomFolder ? `<button type="button" class="btn btn-secondary btn-sm" onclick="disconnectDriveFolder()">Reset to Default Folder</button>` : ''}
+          </div>
+        </form>
+      </div>
+    `;
+  } else if (activeTab === 'sheet' && isAdmin) {
+    const isConnected = Boolean(state.sheetUrl);
+    const cd = state.disconnectCountdown || 0;
+    contentHtml = `
+      <div class="card">
+        <div class="card-header"><div class="card-title">Google Sheet Connection</div></div>
+        <form onsubmit="saveSettingsInline(event)">
+          <div class="form-group">
+            <label>Google Apps Script Web App URL</label>
+            <input type="url" id="inline-sheet-url" value="${escapeHtml(state.sheetUrl)}" placeholder="https://script.google.com/macros/s/.../exec" />
+          </div>
+          <div class="flex">
+            <button type="submit" class="btn ${isConnected ? 'btn-success' : 'btn-primary'} btn-sm">
+              ${isConnected ? '✓ Connected' : 'Save & Connect'}
+            </button>
+            ${isConnected ? (cd > 0
+              ? `<button type="button" class="btn btn-danger btn-sm" disabled>Disconnecting (${cd}s)</button>
+                 <button type="button" class="btn btn-secondary btn-sm" onclick="cancelDisconnectCountdown()">Cancel</button>`
+              : `<button type="button" class="btn btn-danger btn-sm" onclick="openDisconnectAlertModal()">Disconnect</button>`
+            ) : ''}
+          </div>
+        </form>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">How to Setup Google Apps Script</div>
+          <a href="https://sheets.new" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">Open New Google Sheet ↗</a>
+        </div>
+        <ol style="padding-left:18px; display:flex; flex-direction:column; gap:8px; font-size:13px;">
+          <li>Create a new <strong>Google Sheet</strong> (click <em>Open New Google Sheet</em> above).</li>
+          <li>In the Google Sheet menu, click <strong>Extensions → Apps Script</strong>.</li>
+          <li>Delete the default code in <code>Code.gs</code> and paste the full contents of
+            <button type="button" class="link-btn" onclick="openCodeGsModal()">Code.gs</button>
+            <button type="button" class="btn btn-secondary btn-sm" style="margin-left:6px;padding:2px 8px;" onclick="copyCodeGs()">📋 Copy Code.gs</button>
+          </li>
+          <li>Click <strong>Save</strong> (Ctrl+S), select <code>setupDatabase</code> from the function dropdown, and click <strong>Run</strong> to create all 12 database tabs.</li>
+          <li>Approve the Google permissions popup (<em>Review permissions → Advanced → Go to project → Allow</em>).</li>
+          <li>Click <strong>Deploy → New deployment</strong>, choose type <strong>Web app</strong>:
+            <div class="muted mt-1">• Execute as: <strong>Me</strong> &nbsp;|&nbsp; Who has access: <strong>Anyone</strong></div>
+          </li>
+          <li>Click <strong>Deploy</strong>, copy the generated <strong>Web app URL</strong> (<code>https://script.google.com/macros/s/.../exec</code>), paste it above, and click <strong>Save &amp; Connect</strong>.</li>
+        </ol>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="settings-layout">
+      <div class="card settings-menu">
+        ${isAdmin ? `
+        <button type="button" class="settings-menu-btn ${activeTab === 'users' ? 'active' : ''}" onclick="setSettingsTab('users')">
+          <span>👥</span><span>View Users</span>
+        </button>
+        ` : ''}
+        <button type="button" class="settings-menu-btn ${activeTab === 'profile' ? 'active' : ''}" onclick="setSettingsTab('profile')">
+          <span>👤</span><span>My Profile &amp; Layout</span>
+        </button>
+        ${isAdmin ? `
+        <button type="button" class="settings-menu-btn ${activeTab === 'attendance' ? 'active' : ''}" onclick="setSettingsTab('attendance')">
+          <span>🕒</span><span>Attendance</span>
+        </button>
+        <button type="button" class="settings-menu-btn ${activeTab === 'sheet' ? 'active' : ''}" onclick="setSettingsTab('sheet')">
+          <span>🔗</span><span>Google Sheet Sync</span>
+        </button>
+        <button type="button" class="settings-menu-btn ${activeTab === 'drive' ? 'active' : ''}" onclick="setSettingsTab('drive')">
+          <span>📁</span><span>Google Drive</span>
+        </button>
+        ` : ''}
+      </div>
+      <div>
+        ${contentHtml}
+      </div>
+    </div>
+  `;
+}
+
+function filterUsersList(val) {
+  state.userSearch = val;
+  renderCurrentPage();
+  const inp = document.getElementById('user-search-input');
+  if (inp) { inp.focus(); inp.setSelectionRange(val.length, val.length); }
+}
+
+function openViewUserModal(userId) {
+  const u = state.users.find(x => x.id === userId);
+  if (!u) return;
+  const userTasks = state.tasks.filter(t => t.assigneeId === u.id);
+  const pendingTasks = userTasks.filter(t => t.status !== 'Completed').length;
+  const userApprovals = state.approvals.filter(a => a.requesterId === u.id).length;
+
+  openModal('User Details — ' + u.name, `
+    <div style="display:flex;align-items:center;gap:14px;margin-bottom:16px;">
+      <span ${u.avatarUrl ? `style="cursor:pointer;" onclick="openMediaFullModal('image','${u.avatarUrl}')" title="Click to view full photo"` : ''}>${renderAvatar(u, 52, 20)}</span>
+      <div>
+        <strong style="font-size:17px;">${escapeHtml(u.name)}</strong>
+        <div class="muted">${escapeHtml(u.email)}</div>
+      </div>
+    </div>
+    <div class="card" style="background:var(--surface-alt);margin-bottom:12px;">
+      <div><strong>Staff ID:</strong> <code>${escapeHtml(getStaffId(u))}</code></div>
+      <div class="mt-1"><strong>Role:</strong> ${escapeHtml(u.role)}</div>
+      <div class="mt-1"><strong>Department:</strong> ${escapeHtml(u.department)}</div>
+      <div class="mt-1"><strong>Status:</strong> ${escapeHtml(u.status || 'Active')}</div>
+      <div class="mt-1"><strong>Date Joined:</strong> ${formatTime(u.joinedAt || u.createdAt)}</div>
+    </div>
+    <div class="kpi-grid" style="margin-bottom:0;">
+      <div class="kpi-card">
+        <div class="kpi-label">Assigned Tasks</div>
+        <div class="kpi-value">${userTasks.length}</div>
+        <div class="kpi-sub">${pendingTasks} pending</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Approvals Submitted</div>
+        <div class="kpi-value">${userApprovals}</div>
+        <div class="kpi-sub">Company requests</div>
+      </div>
+    </div>
+  `);
+}
+
+function openEditUserModal(userId) {
+  const u = state.users.find(x => x.id === userId);
+  if (!u) return;
+  openModal('Edit User — ' + u.name, `
+    <form onsubmit="submitEditUser(event, '${u.id}')">
+      <div class="form-group"><label>Full Name</label><input type="text" id="edit-usr-name" value="${escapeHtml(u.name)}" required /></div>
+      <div class="form-row">
+        <div class="form-group">
+          <label>Role</label>
+          <select id="edit-usr-role">
+            ${ROLES.map(r => `<option ${u.role === r ? 'selected' : ''}>${r}</option>`).join('')}
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Department</label>
+          <select id="edit-usr-dept">
+            ${DEPARTMENTS.map(d => `<option ${u.department === d ? 'selected' : ''}>${d}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+      <div class="form-group">
+        <label>Status</label>
+        <select id="edit-usr-status">
+          <option ${(u.status || 'Active') === 'Active' ? 'selected' : ''}>Active</option>
+          <option ${u.status === 'Inactive' ? 'selected' : ''}>Inactive</option>
+        </select>
+      </div>
+      <button type="submit" class="btn btn-primary btn-full">Save User Changes</button>
+    </form>
+  `);
+}
+
+async function submitCreateCompany(e) {
+  e.preventDefault();
+  const res = await apiRequest('createCompany', {
+    userId: state.user.id,
+    companyName: document.getElementById('onboard-company-name').value
+  });
+  if (!res.ok) return showToast(res.error, 'error');
+  state.user = res.user;
+  localStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify(res.user));
+  showToast('Company created! Your role is now Admin.', 'success');
+  await enterApp();
+}
+
+async function submitJoinFromDashboard(e) {
+  e.preventDefault();
+  const res = await apiRequest('acceptInvite', {
+    userId: state.user.id,
+    token: document.getElementById('onboard-invite-token').value
+  });
+  if (!res.ok) return showToast(res.error, 'error');
+  state.user = res.user;
+  localStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify(res.user));
+  showToast('Joined company as Staff!', 'success');
+  await enterApp();
+}
+
+let _avatarCrop = { img: null, zoom: 1, x: 0, y: 0, rotate: 0, dragging: false, sx: 0, sy: 0 };
+
+function openAvatarCropModal() {
+  _avatarCrop = { img: null, zoom: 1, x: 0, y: 0, rotate: 0, dragging: false, sx: 0, sy: 0 };
+  openModal('Edit & Upload Profile Photo', `
+    <div style="text-align:center;">
+      <input type="file" id="profile-avatar-input" accept="image/*" class="hidden" onchange="handleProfileAvatarSelect(event)" />
+      <div style="margin-bottom:12px;">
+        <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('profile-avatar-input').click()">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-5-5L5 20"/></svg>
+          <span>Choose Image</span>
+        </button>
+      </div>
+      <div style="display:flex;justify-content:center;margin-bottom:12px;">
+        <div style="position:relative;width:220px;height:220px;border-radius:50%;overflow:hidden;border:2px solid var(--primary);background:var(--surface-alt);cursor:grab;box-shadow:var(--shadow);">
+          <canvas id="avatar-crop-canvas" width="220" height="220" style="display:block;width:220px;height:220px;"></canvas>
+        </div>
+      </div>
+      <div id="avatar-crop-controls" class="hidden">
+        <div class="flex-between mb-2" style="gap:10px;max-width:340px;margin:0 auto 12px;">
+          <span class="muted" style="font-weight:600;">Zoom</span>
+          <input type="range" id="avatar-zoom-slider" min="1" max="3" step="0.05" value="1" oninput="updateAvatarCropZoom(this.value)" style="flex:1;" />
+          <button type="button" class="btn btn-secondary btn-sm" onclick="rotateAvatarCrop()">↻ 90°</button>
+        </div>
+        <div class="muted mb-2">Drag image to adjust crop position</div>
+        <button type="button" id="avatar-save-btn" class="btn btn-primary btn-full" onclick="saveCroppedProfileAvatar()">Save &amp; Upload Photo</button>
+      </div>
+      <div id="avatar-crop-empty" class="muted">Click <strong>Choose Image</strong> to select a photo and crop it.</div>
+    </div>
+  `);
+  initAvatarCropCanvas();
+}
+
+function handleProfileAvatarSelect(e) {
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  e.target.value = '';
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      _avatarCrop = { img, zoom: 1, x: 0, y: 0, rotate: 0, dragging: false, sx: 0, sy: 0 };
+      const slider = document.getElementById('avatar-zoom-slider');
+      if (slider) slider.value = '1';
+      document.getElementById('avatar-crop-controls')?.classList.remove('hidden');
+      document.getElementById('avatar-crop-empty')?.classList.add('hidden');
+      drawAvatarCropPreview();
+    };
+    img.src = reader.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+function updateAvatarCropZoom(val) {
+  _avatarCrop.zoom = Number(val || 1);
+  drawAvatarCropPreview();
+}
+
+function rotateAvatarCrop() {
+  _avatarCrop.rotate = (_avatarCrop.rotate + 90) % 360;
+  drawAvatarCropPreview();
+}
+
+function drawAvatarCropPreview(targetCanvas = null, size = 220) {
+  const canvas = targetCanvas || document.getElementById('avatar-crop-canvas');
+  if (!canvas || !_avatarCrop.img) return;
+  const ctx = canvas.getContext('2d');
+  const img = _avatarCrop.img;
+  const ratio = size / 220;
+  ctx.clearRect(0, 0, size, size);
+  ctx.save();
+  ctx.translate(size / 2 + _avatarCrop.x * ratio, size / 2 + _avatarCrop.y * ratio);
+  ctx.rotate((_avatarCrop.rotate * Math.PI) / 180);
+  const baseScale = Math.max(size / img.width, size / img.height);
+  const s = baseScale * _avatarCrop.zoom;
+  ctx.drawImage(img, (-img.width * s) / 2, (-img.height * s) / 2, img.width * s, img.height * s);
+  ctx.restore();
+}
+
+function initAvatarCropCanvas() {
+  const canvas = document.getElementById('avatar-crop-canvas');
+  if (!canvas) return;
+  const startDrag = (cx, cy) => {
+    if (!_avatarCrop.img) return;
+    _avatarCrop.dragging = true;
+    _avatarCrop.sx = cx - _avatarCrop.x;
+    _avatarCrop.sy = cy - _avatarCrop.y;
+  };
+  const moveDrag = (cx, cy) => {
+    if (!_avatarCrop.dragging) return;
+    _avatarCrop.x = cx - _avatarCrop.sx;
+    _avatarCrop.y = cy - _avatarCrop.sy;
+    drawAvatarCropPreview();
+  };
+  const endDrag = () => { _avatarCrop.dragging = false; };
+  canvas.addEventListener('mousedown', (e) => startDrag(e.clientX, e.clientY));
+  window.addEventListener('mousemove', (e) => moveDrag(e.clientX, e.clientY));
+  window.addEventListener('mouseup', endDrag);
+  canvas.addEventListener('touchstart', (e) => startDrag(e.touches[0].clientX, e.touches[0].clientY));
+  canvas.addEventListener('touchmove', (e) => { e.preventDefault(); moveDrag(e.touches[0].clientX, e.touches[0].clientY); }, { passive: false });
+  canvas.addEventListener('touchend', endDrag);
+}
+
+async function saveCroppedProfileAvatar() {
+  if (!_avatarCrop.img) return;
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = 256;
+  outCanvas.height = 256;
+  drawAvatarCropPreview(outCanvas, 256);
+  const localDataUrl = outCanvas.toDataURL('image/jpeg', 0.85);
+
+  openModal('Uploading Profile Photo', `
+    <div style="text-align:center;padding:16px 8px;">
+      <div class="sync-icon" style="font-size:28px;animation:spin 0.8s linear infinite;margin-bottom:10px;">↻</div>
+      <div style="font-weight:600;">Uploading your profile image...</div>
+      <div class="muted mt-1">Please wait until upload is complete.</div>
+    </div>
+  `);
+
+  try {
+    let avatarUrl = localDataUrl;
+    if (state.sheetUrl) {
+      const cleanBase64 = localDataUrl.replace(/^data:.*?;base64,/, '');
+      const up = await apiRequest('uploadChatMedia', {
+        base64Data: cleanBase64,
+        mimeType: 'image/jpeg',
+        fileName: `avatar_${state.user.id}_${Date.now()}.jpg`,
+        folderId: state.driveFolderId || ''
+      });
+      if (!up || !up.ok) {
+        showToast((up && up.error) || 'Google Drive upload failed.', 'error');
+        return;
+      }
+      avatarUrl = up.imageUrl;
+      window._localMediaCache = window._localMediaCache || {};
+      window._localMediaCache[avatarUrl] = localDataUrl;
+    }
+
+    let res = await apiRequest('updateProfileAvatar', {
+      userId: state.user.id,
+      avatarUrl
+    });
+    if (!res.ok && String(res.error || '').includes('Unknown action')) {
+      res = await apiRequest('updateUser', {
+        actorId: state.user.id,
+        userId: state.user.id,
+        avatarUrl
+      });
+    }
+    let savedToSheet = true;
+    if (!res.ok) {
+      if (String(res.error || '').includes('Only Admin')) {
+        savedToSheet = false;
+      } else {
+        showToast(res.error || 'Failed to save profile photo to Google Sheet.', 'error');
+        return;
+      }
+    }
+    state.user.avatarUrl = avatarUrl;
+    localStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify(state.user));
+    const idx = state.users.findIndex(u => u.id === state.user.id);
+    if (idx >= 0) state.users[idx].avatarUrl = avatarUrl;
+    saveLocalCache();
+    updateSidebarUserAvatar();
+    renderCurrentPage();
+    showToast(
+      savedToSheet
+        ? 'Profile photo updated!'
+        : 'Saved locally! Re-deploy Code.gs in Apps Script so all users see it.',
+      savedToSheet ? 'success' : 'info'
+    );
+  } catch (err) {
+    showToast(err.message || 'Upload failed', 'error');
+  } finally {
+    closeModal();
+  }
+}
+
+async function submitEditUser(e, userId) {
+  e.preventDefault();
+  const res = await apiRequest('updateUser', {
+    actorId: state.user.id,
+    userId,
+    name: document.getElementById('edit-usr-name').value,
+    role: document.getElementById('edit-usr-role').value,
+    department: document.getElementById('edit-usr-dept').value,
+    status: document.getElementById('edit-usr-status').value
+  });
+  if (!res.ok) return showToast(res.error, 'error');
+  const idx = state.users.findIndex(x => x.id === userId);
+  if (idx >= 0) state.users[idx] = res.user;
+  if (state.user.id === userId) {
+    state.user = res.user;
+    localStorage.setItem(STORAGE_KEYS.SESSION, JSON.stringify(res.user));
+    document.getElementById('user-name').textContent = res.user.name;
+    document.getElementById('user-role').textContent = `${res.user.role} • ${res.user.department}`;
+  }
+  closeModal();
+  renderCurrentPage();
+  showToast('User updated!', 'success');
+}
+
+function openCodeGsModal() {
+  const code = window.APPS_SCRIPT_CODE || '// Code.gs template not loaded.';
+  openModal('Code.gs — Google Apps Script Backend', `
+    <p class="muted mb-1">Copy all of this code and paste it into <code>Code.gs</code> in your Google Sheet's Apps Script editor.</p>
+    <textarea id="codegs-textarea" readonly rows="14" style="width:100%;font-family:monospace;font-size:12px;padding:10px;border:1px solid var(--border);border-radius:8px;background:var(--surface-alt);color:var(--text);">${escapeHtml(code)}</textarea>
+    <div class="flex mt-2">
+      <button type="button" class="btn btn-primary btn-full" onclick="copyCodeGs()">📋 Copy All Code</button>
+    </div>
+  `);
+}
+
+async function copyCodeGs() {
+  const code = window.APPS_SCRIPT_CODE || '';
+  if (!code) return showToast('Code.gs template not found.', 'error');
+  try {
+    await navigator.clipboard.writeText(code);
+    showToast('Code.gs copied to clipboard!', 'success');
+  } catch (e) {
+    const ta = document.getElementById('codegs-textarea');
+    if (ta) {
+      ta.select();
+      document.execCommand('copy');
+      showToast('Code.gs copied to clipboard!', 'success');
+    } else {
+      openCodeGsModal();
+    }
+  }
+}
+
+function openDisconnectAlertModal() {
+  openModal('⚠ Disconnect Google Sheet?', `
+    <div style="background:var(--warning-soft);border:1px solid var(--warning);padding:12px;border-radius:8px;margin-bottom:14px;">
+      <strong>Notice:</strong> Disconnecting will unlink your Google Apps Script Web App URL after a <strong>60-second countdown</strong>.
+      <div class="muted mt-1" style="color:var(--text);">
+        • New changes will no longer sync to your Google Sheet.<br/>
+        • The workspace will switch to Local Demo Mode until you reconnect.<br/>
+        • You can cancel anytime during the 60-second countdown.
+      </div>
+    </div>
+    <div class="flex">
+      <button type="button" class="btn btn-danger" style="flex:1;" onclick="closeModal(); startDisconnectCountdown();">Yes, Start 60s Disconnect</button>
+      <button type="button" class="btn btn-secondary" onclick="closeModal()">Cancel</button>
+    </div>
+  `);
+}
+
+function startDisconnectCountdown() {
+  if (state.disconnectTimer) clearInterval(state.disconnectTimer);
+  state.disconnectCountdown = 60;
+  renderCurrentPage();
+  state.disconnectTimer = setInterval(() => {
+    state.disconnectCountdown -= 1;
+    if (state.disconnectCountdown <= 0) {
+      clearInterval(state.disconnectTimer);
+      state.disconnectTimer = null;
+      state.disconnectCountdown = 0;
+      state.sheetUrl = '';
+      localStorage.removeItem(STORAGE_KEYS.SHEET_URL);
+      updateSyncIndicators();
+      renderCurrentPage();
+      showToast('Disconnected from Google Sheets', 'info');
+      if (state.user) syncFromBackend(false);
+    } else {
+      renderCurrentPage();
+    }
+  }, 1000);
+}
+
+function cancelDisconnectCountdown() {
+  if (state.disconnectTimer) clearInterval(state.disconnectTimer);
+  state.disconnectTimer = null;
+  state.disconnectCountdown = 0;
+  renderCurrentPage();
+  showToast('Disconnect cancelled', 'info');
+}
+
+async function fillAttendanceCurrentLocation() {
+  try {
+    const gps = await getCurrentGpsPosition();
+    document.getElementById('att-zone-lat').value = gps.lat;
+    document.getElementById('att-zone-lng').value = gps.lng;
+    showToast('Location filled from GPS!', 'success');
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+async function saveAttendanceSettingsForm(e) {
+  e.preventDefault();
+  const cfg = getAttendanceCfg();
+  const workDays = [...document.querySelectorAll('.att-workday-cb:checked')].map(cb => cb.value);
+  const res = await apiRequest('saveAttendanceSettings', {
+    companyId: state.user.companyId,
+    zoneLat: document.getElementById('att-zone-lat').value.trim(),
+    zoneLng: document.getElementById('att-zone-lng').value.trim(),
+    zoneRadius: document.getElementById('att-zone-radius').value,
+    graceMinutes: document.getElementById('att-grace').value,
+    workStart: document.getElementById('att-work-start').value,
+    workEnd: document.getElementById('att-work-end').value,
+    workDays,
+    holidays: cfg.holidays
+  });
+  if (!res.ok) return showToast(res.error, 'error');
+  state.attendanceSettings = res.settings;
+  saveLocalCache();
+  renderCurrentPage();
+  showToast('Attendance settings saved!', 'success');
+}
+
+async function addAttendanceHoliday(e) {
+  e.preventDefault();
+  const cfg = getAttendanceCfg();
+  const date = document.getElementById('att-hol-date').value;
+  const name = document.getElementById('att-hol-name').value.trim();
+  const holidays = [...cfg.holidays, { date, name }];
+  const res = await apiRequest('saveAttendanceSettings', {
+    companyId: state.user.companyId,
+    zoneLat: cfg.zoneLat !== null ? cfg.zoneLat : '',
+    zoneLng: cfg.zoneLng !== null ? cfg.zoneLng : '',
+    zoneRadius: cfg.zoneRadius,
+    graceMinutes: cfg.graceMinutes,
+    workStart: cfg.workStart,
+    workEnd: cfg.workEnd,
+    workDays: cfg.workDays,
+    holidays
+  });
+  if (!res.ok) return showToast(res.error, 'error');
+  state.attendanceSettings = res.settings;
+  saveLocalCache();
+  renderCurrentPage();
+  showToast('Holiday added!', 'success');
+}
+
+async function removeAttendanceHoliday(idx) {
+  const cfg = getAttendanceCfg();
+  const holidays = cfg.holidays.filter((_, i) => i !== idx);
+  const res = await apiRequest('saveAttendanceSettings', {
+    companyId: state.user.companyId,
+    zoneLat: cfg.zoneLat !== null ? cfg.zoneLat : '',
+    zoneLng: cfg.zoneLng !== null ? cfg.zoneLng : '',
+    zoneRadius: cfg.zoneRadius,
+    graceMinutes: cfg.graceMinutes,
+    workStart: cfg.workStart,
+    workEnd: cfg.workEnd,
+    workDays: cfg.workDays,
+    holidays
+  });
+  if (!res.ok) return showToast(res.error, 'error');
+  state.attendanceSettings = res.settings;
+  saveLocalCache();
+  renderCurrentPage();
+  showToast('Holiday removed', 'info');
+}
+
+function saveDriveFolderInline(e) {
+  e.preventDefault();
+  let val = (document.getElementById('inline-drive-folder').value || '').trim();
+  const match = val.match(/folders\/([a-zA-Z0-9_-]+)/);
+  if (match) val = match[1];
+  state.driveFolderId = val;
+  if (val) localStorage.setItem(STORAGE_KEYS.DRIVE_FOLDER, val);
+  else localStorage.removeItem(STORAGE_KEYS.DRIVE_FOLDER);
+  renderCurrentPage();
+  showToast(val ? 'Google Drive Folder connected!' : 'Using default "Small Company Chat Media" folder', 'success');
+}
+
+function disconnectDriveFolder() {
+  state.driveFolderId = '';
+  localStorage.removeItem(STORAGE_KEYS.DRIVE_FOLDER);
+  renderCurrentPage();
+  showToast('Google Drive Folder disconnected', 'info');
+}
+
+function saveSettingsInline(e) {
+  e.preventDefault();
+  cancelDisconnectCountdownSilent();
+  state.sheetUrl = document.getElementById('inline-sheet-url').value.trim();
+  if (state.sheetUrl) localStorage.setItem(STORAGE_KEYS.SHEET_URL, state.sheetUrl);
+  else localStorage.removeItem(STORAGE_KEYS.SHEET_URL);
+  updateSyncIndicators();
+  renderCurrentPage();
+  showToast(state.sheetUrl ? 'Connected to Google Sheets URL!' : 'Switched to Local Demo Mode', 'success');
+  if (state.user) syncFromBackend(true);
+}
+
+function cancelDisconnectCountdownSilent() {
+  if (state.disconnectTimer) clearInterval(state.disconnectTimer);
+  state.disconnectTimer = null;
+  state.disconnectCountdown = 0;
+}
+
+// ==========================================
+// SETTINGS & MODAL INFRASTRUCTURE
+// ==========================================
+
+function openSettingsModal() {
+  if (!state.user || state.user.role !== 'Admin') {
+    return showToast('Only Admin can configure Google Sheet Connection', 'error');
+  }
+  openModal('Google Sheet Sync Settings', `
+    <form onsubmit="saveSettings(event)">
+      <p class="muted mb-2">
+        Paste your deployed Google Apps Script Web App URL below to store all data in Google Sheets and send real Gmail notifications. Leave blank to use Local Demo Mode.
+      </p>
+      <div class="form-group">
+        <label>Google Apps Script Web App URL</label>
+        <input type="url" id="settings-sheet-url" value="${escapeHtml(state.sheetUrl)}" placeholder="https://script.google.com/macros/s/.../exec" />
+      </div>
+      <div class="flex">
+        <button type="submit" class="btn btn-primary" style="flex:1;">Save &amp; Connect</button>
+        <button type="button" class="btn btn-secondary" onclick="resetDemoData()">Reset Demo Data</button>
+      </div>
+    </form>
+  `);
+}
+
+function saveSettings(e) {
+  e.preventDefault();
+  state.sheetUrl = document.getElementById('settings-sheet-url').value.trim();
+  if (state.sheetUrl) localStorage.setItem(STORAGE_KEYS.SHEET_URL, state.sheetUrl);
+  else localStorage.removeItem(STORAGE_KEYS.SHEET_URL);
+  updateSyncIndicators();
+  closeModal();
+  showToast(state.sheetUrl ? 'Connected to Google Sheets URL!' : 'Switched to Local Demo Mode', 'success');
+  if (state.user) syncFromBackend(true);
+}
+
+function resetDemoData() {
+  localStorage.removeItem(STORAGE_KEYS.DEMO_DB);
+  seedDemoDatabaseIfEmpty();
+  closeModal();
+  showToast('Demo data reset', 'success');
+  if (state.user) syncFromBackend(false);
+}
+
+function openModal(title, bodyHtml, isFull = false) {
+  document.getElementById('modal-title').textContent = title;
+  document.getElementById('modal-body').innerHTML = bodyHtml;
+  const modalEl = document.querySelector('#modal-backdrop .modal');
+  if (modalEl) modalEl.classList.toggle('modal-full', Boolean(isFull));
+  document.getElementById('modal-backdrop').classList.remove('hidden');
+}
+
+function closeModal(e) {
+  if (e && e.target !== document.getElementById('modal-backdrop')) return;
+  const bodyEl = document.getElementById('modal-body');
+  if (bodyEl) {
+    bodyEl.querySelectorAll('video, audio').forEach(el => { try { el.pause(); } catch (err) {} });
+    bodyEl.innerHTML = '';
+  }
+  document.getElementById('modal-backdrop').classList.add('hidden');
+}
+
+window.addEventListener('DOMContentLoaded', initApp);

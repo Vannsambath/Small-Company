@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Small Company — Operations & Google Sheets ERP</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Toast Notifications -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <!-- AUTH VIEW -->
+  <div id="auth-view" class="auth-screen">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <div class="brand-logo">SC</div>
+        <div>
+          <h1>Small Company</h1>
+          <p class="muted">Operations, Chat, Inventory &amp; Sale Order Pipeline</p>
+        </div>
+      </div>
+
+      <div class="auth-tabs">
+        <button type="button" class="auth-tab active" data-tab="login" onclick="switchAuthTab('login')">Login</button>
+        <button type="button" class="auth-tab" data-tab="register" onclick="switchAuthTab('register')">Register Gmail</button>
+        <button type="button" class="auth-tab" data-tab="forgot" onclick="switchAuthTab('forgot')">Forgot Password</button>
+      </div>
+
+      <!-- Login Form -->
+      <form id="form-login" class="auth-form" onsubmit="handleLogin(event)">
+        <div class="form-group">
+          <label>Gmail Address</label>
+          <input type="email" id="login-email" placeholder="you@gmail.com" required />
+        </div>
+        <div class="form-group">
+          <label>Password</label>
+          <div class="password-wrap">
+            <input type="password" id="login-password" placeholder="Enter password" required />
+            <button type="button" class="toggle-pw-btn" onclick="togglePasswordVisibility('login-password', this)">Show</button>
+          </div>
+        </div>
+        <button type="submit" class="btn btn-primary btn-full">Sign In</button>
+        <div class="demo-hint">
+          <span>Demo account:</span>
+          <button type="button" class="link-btn" onclick="fillDemoLogin()">admin@gmail.com / 123456</button>
+        </div>
+      </form>
+
+      <!-- Register Form -->
+      <form id="form-register" class="auth-form hidden" onsubmit="handleRegister(event)">
+        <div class="form-group">
+          <label>Full Name</label>
+          <input type="text" id="reg-name" placeholder="Sokha Dara" required />
+        </div>
+        <div class="form-group">
+          <label>Gmail Address (@gmail.com)</label>
+          <div class="flex">
+            <input type="email" id="reg-email" placeholder="name@gmail.com" required style="flex:1;" />
+            <button type="button" class="btn btn-secondary btn-sm" onclick="sendRegisterVerifyCode()">Send Code</button>
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Gmail Confirmation Code (6-digit)</label>
+          <input type="text" id="reg-verify-code" placeholder="Enter 6-digit code from Gmail" required />
+        </div>
+        <div class="form-group">
+          <label>Password (min 6 chars)</label>
+          <div class="password-wrap">
+            <input type="password" id="reg-password" minlength="6" placeholder="Create password" required />
+            <button type="button" class="toggle-pw-btn" onclick="togglePasswordVisibility('reg-password', this)">Show</button>
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Confirm Password</label>
+          <div class="password-wrap">
+            <input type="password" id="reg-confirm-password" minlength="6" placeholder="Re-enter password" required />
+            <button type="button" class="toggle-pw-btn" onclick="togglePasswordVisibility('reg-confirm-password', this)">Show</button>
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Company Invite Code <span class="muted">(optional — you can also join or create a company after login)</span></label>
+          <input type="text" id="reg-invite" placeholder="e.g. INV-A1B2C3" />
+        </div>
+        <button type="submit" class="btn btn-primary btn-full">Create Account</button>
+      </form>
+
+      <!-- Forgot Password Form -->
+      <form id="form-forgot" class="auth-form hidden" onsubmit="handleForgotPassword(event)">
+        <div class="form-group">
+          <label>Registered Gmail Address</label>
+          <input type="email" id="forgot-email" placeholder="you@gmail.com" required />
+        </div>
+        <button type="button" class="btn btn-secondary btn-full" onclick="sendResetCode()">Send 6-Digit Reset Code</button>
+
+        <div id="reset-code-section" class="hidden" style="margin-top: 14px;">
+          <div class="form-group">
+            <label>6-Digit Code</label>
+            <input type="text" id="forgot-code" placeholder="123456" />
+          </div>
+          <div class="form-group">
+            <label>New Password</label>
+            <div class="password-wrap">
+              <input type="password" id="forgot-new-password" minlength="6" placeholder="New password" />
+              <button type="button" class="toggle-pw-btn" onclick="togglePasswordVisibility('forgot-new-password', this)">Show</button>
+            </div>
+          </div>
+          <button type="submit" class="btn btn-primary btn-full">Reset Password</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MAIN APP SHELL -->
+  <div id="app-view" class="app-shell hidden">
+    <!-- Sidebar -->
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-header">
+        <div class="brand-logo sm">SC</div>
+        <div class="company-meta">
+          <div id="sidebar-company-name" class="company-name">Company</div>
+          <div id="sidebar-sync-status" class="sync-pill">Demo Mode</div>
+        </div>
+      </div>
+
+      <nav class="nav-list">
+        <button class="nav-item active" data-page="dashboard" onclick="navigate('dashboard')">
+          <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg></span><span>Dashboard</span>
+        </button>
+        <button class="nav-item" data-page="chat" onclick="navigate('chat')">
+          <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8.5 8.5 0 0 1-8.5 8.5c-1.5 0-2.9-.38-4.12-1.06L3 21l1.56-5.38A8.5 8.5 0 1 1 21 12z"/></svg></span><span>Chat</span>
+          <span class="nav-badge hidden" id="badge-chat">0</span>
+        </button>
+        <button class="nav-item" data-page="work" onclick="navigate('work')">
+          <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M9 12l2 2 4-4"/></svg></span><span>Work &amp; Tasks</span>
+          <span class="nav-badge" id="badge-work">0</span>
+        </button>
+        <button class="nav-item" data-page="approvals" onclick="navigate('approvals')">
+          <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M9 15l2 2 4-4"/></svg></span><span>Approvals</span>
+          <span class="nav-badge" id="badge-approvals">0</span>
+        </button>
+        <button class="nav-item" data-page="attendance" onclick="navigate('attendance')">
+          <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg></span><span>Attendance</span>
+        </button>
+        <div class="nav-divider">Operations &amp; ERP</div>
+        <button class="nav-item" data-page="sale-orders" onclick="navigate('sale-orders')">
+          <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="20" r="1.5"/><circle cx="17" cy="20" r="1.5"/><path d="M3 4h2l2.4 10.4a2 2 0 0 0 2 1.6h7.7a2 2 0 0 0 2-1.6L21 8H7"/></svg></span><span>Sale Orders</span>
+          <span class="nav-badge" id="badge-orders">0</span>
+        </button>
+        <button class="nav-item" data-page="products" onclick="navigate('products')">
+          <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5"/><path d="M12 12v9"/><path d="M12 12L4 7.5"/></svg></span><span>Products</span>
+        </button>
+        <button class="nav-item" data-page="stock" onclick="navigate('stock')">
+          <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21V9l9-6 9 6v12"/><path d="M9 21v-6h6v6"/></svg></span><span>Stock Controller</span>
+          <span class="nav-badge warn hidden" id="badge-low-stock">0</span>
+        </button>
+        <button class="nav-item" data-page="delivery" onclick="navigate('delivery')">
+          <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="12" height="10" rx="2"/><path d="M14 9h4l3 3v4h-7V9z"/><circle cx="6.5" cy="18" r="2"/><circle cx="17.5" cy="18" r="2"/></svg></span><span>Delivery &amp; POD</span>
+        </button>
+        <div class="nav-divider">Administration</div>
+        <button class="nav-item hidden" id="nav-company" data-page="company" onclick="navigate('company')">
+          <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 8h2m4 0h-2m-4 4h2m4 0h-2m-3 9v-4h2v4"/></svg></span><span>Company &amp; Invites</span>
+        </button>
+        <button class="nav-item" data-page="settings" onclick="navigate('settings')">
+          <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></span><span>Settings</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="user-card">
+          <div class="avatar" id="user-avatar">A</div>
+          <div class="user-info">
+            <div id="user-name" class="user-name">User</div>
+            <div id="user-role" class="user-role muted">Admin • Operations</div>
+          </div>
+          <button class="btn btn-ghost btn-sm danger" onclick="handleLogout()" title="Logout">Logout</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="main-content">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="btn btn-ghost menu-toggle-btn" onclick="toggleSidebar()" title="Hide / Show Menu">⋮</button>
+          <h2 id="page-title">Dashboard</h2>
+        </div>
+        <div class="topbar-right">
+          <button class="btn btn-secondary btn-sm" id="topbar-sync-btn" onclick="syncFromBackend(true, state.currentPage)"><span class="sync-icon">↻</span> Sync</button>
+          <button class="btn btn-primary btn-sm" id="topbar-primary-btn" onclick="handleTopbarAction()">+ New</button>
+        </div>
+      </header>
+
+      <div id="page-container" class="page-container">
+        <!-- Rendered dynamically by app.js -->
+      </div>
+    </main>
+  </div>
+
+  <!-- MODAL CONTAINER -->
+  <div id="modal-backdrop" class="modal-backdrop hidden" onclick="closeModal(event)">
+    <div class="modal" onclick="event.stopPropagation()">
+      <div class="modal-header">
+        <h3 id="modal-title">Modal</h3>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="closeModal()">✕</button>
+      </div>
+      <div id="modal-body" class="modal-body"></div>
+    </div>
+  </div>
+
+  <script src="code-template.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
