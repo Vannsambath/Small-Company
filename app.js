@@ -1338,11 +1338,30 @@ function renderCurrentPage() {
     case 'dashboard': container.innerHTML = renderDashboard(); break;
     case 'chat': {
       const prevBox = document.getElementById('chat-messages-box');
+      const prevInput = document.getElementById('chat-message-input');
       const prevScrollTop = prevBox ? prevBox.scrollTop : null;
       const wasNearBottom = prevBox ? (prevBox.scrollHeight - prevBox.scrollTop - prevBox.clientHeight) < 80 : true;
       const sameRoom = state._lastRenderedRoomId === state.activeRoomId;
-      container.innerHTML = renderChat();
+      const canPatchInPlace = Boolean(prevBox && prevInput && sameRoom && !state.chatSelectMode && !state._lastSelectMode);
+      const freshHtml = renderChat();
+
+      if (canPatchInPlace) {
+        const tmp = document.createElement('div');
+        tmp.innerHTML = freshHtml;
+        const newMsgBox = tmp.querySelector('#chat-messages-box');
+        const newRoomsList = tmp.querySelector('.chat-rooms-list');
+        const newHeader = tmp.querySelector('.chat-header');
+        if (newMsgBox) prevBox.innerHTML = newMsgBox.innerHTML;
+        const curRoomsList = container.querySelector('.chat-rooms-list');
+        if (curRoomsList && newRoomsList) curRoomsList.innerHTML = newRoomsList.innerHTML;
+        const curHeader = container.querySelector('.chat-header');
+        if (curHeader && newHeader) curHeader.innerHTML = newHeader.innerHTML;
+      } else {
+        container.innerHTML = freshHtml;
+      }
+
       state._lastRenderedRoomId = state.activeRoomId;
+      state._lastSelectMode = Boolean(state.chatSelectMode);
       if ((state._forceScrollBottom || !sameRoom || wasNearBottom) && !state.chatSelectMode) {
         state._forceScrollBottom = false;
         scrollChatToBottom(true);
