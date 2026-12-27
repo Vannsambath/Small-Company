@@ -500,6 +500,47 @@ function demoApiHandler(action, data) {
       saveDemoDb(db);
       return { ok: true, updatedIds, seenAt: now };
     }
+    case 'deleteMessages': {
+      const ids = data.messageIds || (data.messageId ? [data.messageId] : []);
+      const nowMs = Date.now();
+      const maxAgeMs = 24 * 60 * 60 * 1000;
+      const deletedIds = [];
+      let expiredCount = 0;
+      (db.Messages || []).forEach(m => {
+        if (m.companyId === data.companyId && ids.includes(m.id) && m.senderId === data.userId && m.senderId !== 'system' && String(m.text || '') !== '__DELETED__') {
+          const createdMs = new Date(m.createdAt).getTime();
+          if (!isNaN(createdMs) && (nowMs - createdMs) <= maxAgeMs) {
+            m.text = '__DELETED__';
+            deletedIds.push(m.id);
+          } else {
+            expiredCount++;
+          }
+        }
+      });
+      if (deletedIds.length === 0 && expiredCount > 0) {
+        return { ok: false, error: 'Messages older than 24 hours cannot be deleted.' };
+      }
+      saveDemoDb(db);
+      return { ok: true, deletedIds };
+    }
+    case 'forwardMessages': {
+      const ids = data.messageIds || [];
+      const created = [];
+      ids.forEach(id => {
+        const src = (db.Messages || []).find(m => m.companyId === data.companyId && m.id === id);
+        if (src && src.senderId !== 'system' && String(src.text || '') !== '__DELETED__') {
+          const msg = {
+            id: genId('msg'), companyId: data.companyId, roomId: data.targetRoomId,
+            senderId: data.senderId, senderName: data.senderName, senderRole: data.senderRole || '',
+            text: src.text, seenByJson: '[]', createdAt: now
+          };
+          db.Messages.push(msg);
+          created.push(msg);
+        }
+      });
+      saveDemoDb(db);
+      return { ok: true, messages: created };
+    }
     case 'createTask': {
       const task = {
         id: genId('tsk'), companyId: data.companyId, title: data.title, description: data.description,
@@ -1048,7 +1089,7 @@ async function syncFromBackend(notify = false, section = '') {
     let chatChanged = false;
     if (res.messages !== undefined) {
       chatChanged = res.messages.length !== state.messages.length ||
-        JSON.stringify(res.messages.map(m => m.seenByJson || '')) !== JSON.stringify(state.messages.map(m => m.seenByJson || ''));
+        JSON.stringify(res.messages.map(m => (m.seenByJson || '') + '|' + (m.text || ''))) !== JSON.stringify(state.messages.map(m => (m.seenByJson || '') + '|' + (m.text || '')));
       if (state._hasSyncedMessages) {
         const knownIds = new Set(state.messages.map(m => m.id));
         const newMsgs = res.messages.filter(m => !knownIds.has(m.id) && m.senderId !== state.user.id);
@@ -1565,6 +1606,7 @@ function renderChat() {
   const getPreviewText = (m) => {
     if (!m) return 'No messages yet';
     const raw = String(m.text || '');
+    if (raw === '__DELETED__') return '🚫 Deleted file';
     if (raw.startsWith('__MEDIA__:')) {
       try {
         const md = JSON.parse(raw.slice(10));
@@ -1654,18 +1696,22 @@ function renderChat() {
         </div>
         <div class="chat-messages" id="chat-messages-box">
           ${roomMessages.length === 0 ? '<p class="muted">No messages yet. Say hello!</p>' : roomMessages.map(m => {
-            const senderObj = m.senderId === 'system'
+            const isSystem = m.senderId === 'system';
+            const isDeleted = String(m.text || '') === '__DELETED__';
+            const isSelected = Boolean(state.chatSelectMode && Array.isArray(state.selectedMsgIds) && state.selectedMsgIds.includes(m.id));
+            const senderObj = isSystem
               ? null
               : (m.senderId === state.user.id ? state.user : (state.users.find(u => u.id === m.senderId) || { name: m.senderName }));
             return `
-            <div class="msg-bubble ${m.senderId === state.user.id ? 'mine' : ''}" ${m.senderId === 'system' ? 'style="background:var(--primary-soft);border-color:var(--primary);align-self:center;max-width:92%;text-align:center;"' : ''}>
-              <div class="msg-meta" ${m.senderId === 'system' ? 'style="justify-content:center;color:var(--primary);font-weight:600;"' : 'style="align-items:center;"'}>
-                ${senderObj ? `<span class="flex" style="gap:5px;${senderObj.id ? 'cursor:pointer;' : ''}" ${senderObj.id ? `onclick="openViewUserModal('${senderObj.id}')"` : ''}>${renderAvatar(senderObj, 20, 10)}<strong>${escapeHtml(m.senderName)}</strong></span>` : `<strong>${escapeHtml(m.senderName)}</strong>`}
+            <div class="msg-bubble ${m.senderId === state.user.id ? 'mine' : ''} ${isDeleted ? 'deleted' : ''} ${isSelected ? 'msg-selected' : ''}"
+              ${isSystem ? 'style="background:var(--primary-soft);border-color:var(--primary);align-self:center;max-width:92%;text-align:center;"' : `oncontextmenu="onMsgContextMenu(event, '${m.id}')" ontouchstart="onMsgTouchStart(event, '${m.id}')" ontouchmove="onMsgTouchMove(event)" ontouchend="onMsgTouchEnd()" ontouchcancel="onMsgTouchEnd()" onclick="onMsgBubbleClick(event, '${m.id}')"`}>
+              <div class="msg-meta" ${isSystem ? 'style="justify-content:center;color:var(--primary);font-weight:600;"' : 'style="align-items:center;"'}>
+                ${senderObj ? `<span class="flex" style="gap:5px;${senderObj.id ? 'cursor:pointer;' : ''}" ${senderObj.id && !state.chatSelectMode ? `onclick="openViewUserModal('${senderObj.id}')"` : ''}>${renderAvatar(senderObj, 20, 10)}<strong>${escapeHtml(m.senderName)}</strong></span>` : `<strong>${escapeHtml(m.senderName)}</strong>`}
                 <span>${escapeHtml(m.senderRole || '')}</span>
                 <span>${formatTime(m.createdAt)}</span>
               </div>
               <div>${renderChatMessageBody(m)}</div>
-              ${m.senderId === state.user.id ? renderMessageSeenStatus(m, activeRoom) : ''}
+              ${m.senderId === state.user.id && !isDeleted ? renderMessageSeenStatus(m, activeRoom) : ''}
             </div>
           `; }).join('')}
           ${state.chatUpload ? `
@@ -1692,6 +1738,23 @@ function renderChat() {
             `<button type="button" class="emoji-btn" onclick="insertChatEmoji('${em}')">${em}</button>`
           ).join('')}
         </div>
+        ${state.chatSelectMode ? (() => {
+          const selectedMsgs = roomMessages.filter(m => (state.selectedMsgIds || []).includes(m.id));
+          const canForwardAny = selectedMsgs.some(m => String(m.text || '') !== '__DELETED__' && m.senderId !== 'system');
+          const canDeleteAny = selectedMsgs.some(m => canDeleteChatMessage(m));
+          return `
+            <div class="chat-select-bar">
+              <div class="flex" style="gap:8px;">
+                <button type="button" class="btn btn-ghost btn-sm" onclick="exitMsgSelectMode()">✕</button>
+                <strong>${selectedMsgs.length} selected</strong>
+              </div>
+              <div class="flex" style="gap:8px;">
+                ${canForwardAny ? `<button type="button" class="btn btn-primary btn-sm" onclick="openForwardModal()">↪ Forward</button>` : ''}
+                ${canDeleteAny ? `<button type="button" class="btn btn-danger btn-sm" onclick="deleteSelectedMessages()">🗑 Delete</button>` : ''}
+              </div>
+            </div>
+          `;
+        })() : `
         <form class="chat-input-bar" onsubmit="handleSendMessage(event)">
           <div id="chat-tools-group" class="flex" style="gap:6px;">
             <button type="button" class="chat-tool-btn" onclick="toggleEmojiPicker()" title="Emotions / Emoji">
@@ -1711,6 +1774,7 @@ function renderChat() {
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
           </button>
         </form>
+        `}
       </div>
     </div>
   `;
@@ -1870,6 +1934,9 @@ function scrollChatToBottom() {
 
 function renderChatMessageBody(m) {
   const raw = String(m.text || '');
+  if (raw === '__DELETED__') {
+    return '<span class="msg-deleted-label">🚫 Deleted file</span>';
+  }
   if (raw.startsWith('__MEDIA__:')) {
     try {
       const media = JSON.parse(raw.slice(10));
@@ -1899,6 +1966,241 @@ function renderChatMessageBody(m) {
     } catch (e) {}
   }
   return escapeHtml(raw);
+}
+
+let _msgHoldTimer = null;
+let _msgHoldStart = { x: 0, y: 0 };
+let _suppressMsgClick = false;
+
+function canDeleteChatMessage(m) {
+  if (!m || !state.user) return false;
+  if (m.senderId !== state.user.id || m.senderId === 'system') return false;
+  if (String(m.text || '') === '__DELETED__') return false;
+  const createdMs = new Date(m.createdAt).getTime();
+  if (isNaN(createdMs)) return false;
+  return (Date.now() - createdMs) <= 24 * 60 * 60 * 1000;
+}
+
+function onMsgContextMenu(e, msgId) {
+  e.preventDefault();
+  e.stopPropagation();
+  openMsgContextMenu(e.clientX, e.clientY, msgId);
+}
+
+function onMsgTouchStart(e, msgId) {
+  if (!e.touches || e.touches.length !== 1) return;
+  const t = e.touches[0];
+  _msgHoldStart = { x: t.clientX, y: t.clientY };
+  clearTimeout(_msgHoldTimer);
+  _msgHoldTimer = setTimeout(() => {
+    _suppressMsgClick = true;
+    if (navigator.vibrate) { try { navigator.vibrate(25); } catch (_) {} }
+    openMsgContextMenu(_msgHoldStart.x, _msgHoldStart.y, msgId);
+  }, 450);
+}
+
+function onMsgTouchMove(e) {
+  if (!_msgHoldTimer || !e.touches || !e.touches[0]) return;
+  const dx = Math.abs(e.touches[0].clientX - _msgHoldStart.x);
+  const dy = Math.abs(e.touches[0].clientY - _msgHoldStart.y);
+  if (dx > 12 || dy > 12) {
+    clearTimeout(_msgHoldTimer);
+    _msgHoldTimer = null;
+  }
+}
+
+function onMsgTouchEnd() {
+  clearTimeout(_msgHoldTimer);
+  _msgHoldTimer = null;
+}
+
+function onMsgBubbleClick(e, msgId) {
+  if (_suppressMsgClick) {
+    _suppressMsgClick = false;
+    e.preventDefault();
+    e.stopPropagation();
+    return;
+  }
+  if (state.chatSelectMode) {
+    e.preventDefault();
+    e.stopPropagation();
+    toggleMsgSelection(msgId);
+  }
+}
+
+function closeMsgContextMenu() {
+  const existing = document.getElementById('chat-msg-context-menu');
+  if (existing) existing.remove();
+  document.removeEventListener('click', closeMsgContextMenu);
+  document.removeEventListener('keydown', _onCtxEsc);
+}
+
+function _onCtxEsc(e) {
+  if (e.key === 'Escape') closeMsgContextMenu();
+}
+
+function openMsgContextMenu(x, y, msgId) {
+  closeMsgContextMenu();
+  const msg = state.messages.find(m => m.id === msgId);
+  if (!msg || msg.senderId === 'system') return;
+  const isDeleted = String(msg.text || '') === '__DELETED__';
+  const allowDelete = canDeleteChatMessage(msg);
+
+  const menu = document.createElement('div');
+  menu.id = 'chat-msg-context-menu';
+  menu.className = 'chat-context-menu';
+  menu.innerHTML = `
+    ${!isDeleted ? `<button type="button" class="chat-context-item" onclick="closeMsgContextMenu();openForwardModal(['${msg.id}'])">↪ Forward</button>` : ''}
+    <button type="button" class="chat-context-item" onclick="closeMsgContextMenu();enterMsgSelectMode('${msg.id}')">☑ Select</button>
+    ${allowDelete ? `<button type="button" class="chat-context-item danger" onclick="closeMsgContextMenu();deleteSelectedMessages(['${msg.id}'])">🗑 Delete</button>` : ''}
+  `;
+  menu.addEventListener('click', ev => ev.stopPropagation());
+  document.body.appendChild(menu);
+
+  const rect = menu.getBoundingClientRect();
+  const left = Math.min(x, window.innerWidth - rect.width - 10);
+  const top = Math.min(y, window.innerHeight - rect.height - 10);
+  menu.style.left = Math.max(10, left) + 'px';
+  menu.style.top = Math.max(10, top) + 'px';
+
+  setTimeout(() => {
+    document.addEventListener('click', closeMsgContextMenu);
+    document.addEventListener('keydown', _onCtxEsc);
+  }, 10);
+}
+
+function enterMsgSelectMode(msgId) {
+  state.chatSelectMode = true;
+  state.selectedMsgIds = msgId ? [msgId] : [];
+  renderCurrentPage();
+}
+
+function toggleMsgSelection(msgId) {
+  const list = Array.isArray(state.selectedMsgIds) ? [...state.selectedMsgIds] : [];
+  const idx = list.indexOf(msgId);
+  if (idx >= 0) list.splice(idx, 1);
+  else list.push(msgId);
+  state.selectedMsgIds = list;
+  renderCurrentPage();
+}
+
+function exitMsgSelectMode() {
+  state.chatSelectMode = false;
+  state.selectedMsgIds = [];
+  renderCurrentPage();
+}
+
+async function deleteSelectedMessages(overrideIds) {
+  const targetIds = Array.isArray(overrideIds) ? overrideIds : (state.selectedMsgIds || []);
+  const deletable = targetIds.filter(id => canDeleteChatMessage(state.messages.find(m => m.id === id)));
+  if (deletable.length === 0) {
+    showToast('Only your own messages under 24 hours can be deleted.', 'error');
+    return;
+  }
+  const promptText = deletable.length === 1
+    ? 'Are you sure you want to delete this message? It will be changed to Deleted file.'
+    : `Are you sure you want to delete ${deletable.length} selected messages? They will be changed to Deleted file.`;
+  if (!confirm(promptText)) return;
+
+  deletable.forEach(id => {
+    const m = state.messages.find(x => x.id === id);
+    if (m) m.text = '__DELETED__';
+  });
+  state.chatSelectMode = false;
+  state.selectedMsgIds = [];
+  renderCurrentPage();
+
+  const res = await apiRequest('deleteMessages', {
+    companyId: state.user.companyId,
+    userId: state.user.id,
+    messageIds: deletable
+  });
+  if (!res.ok) {
+    showToast(res.error || 'Could not delete message.', 'error');
+  } else {
+    showToast('Deleted successfully.');
+  }
+}
+
+function openForwardModal(overrideIds) {
+  const ids = (Array.isArray(overrideIds) ? overrideIds : (state.selectedMsgIds || []))
+    .filter(id => {
+      const m = state.messages.find(x => x.id === id);
+      return m && m.senderId !== 'system' && String(m.text || '') !== '__DELETED__';
+    });
+  if (ids.length === 0) {
+    showToast('Select at least one valid message to forward.', 'error');
+    return;
+  }
+  window._pendingForwardIds = ids;
+  const generalRoom = state.chatRooms.find(r => r.type === 'department' && r.name === '#general');
+  const peers = state.users.filter(u => u.id !== state.user.id);
+  openModal(`Forward ${ids.length > 1 ? ids.length + ' Messages' : 'Message'}`, `
+    <div style="display:flex;flex-direction:column;gap:8px;max-height:60vh;overflow-y:auto;">
+      ${generalRoom ? `
+        <button type="button" class="chat-room-btn" onclick="executeForwardToRoom('${generalRoom.id}', '')" style="padding:10px 12px;border:1px solid var(--border);border-radius:10px;">
+          <span class="flex" style="gap:10px;"><div class="avatar" style="width:36px;height:36px;background:#e2e8f0;color:#475569;">#</div><strong>#general</strong></span>
+          <span class="btn btn-primary btn-sm">Send</span>
+        </button>
+      ` : ''}
+      ${peers.map(u => {
+        const dm = state.chatRooms.find(r => {
+          if (r.type !== 'personal') return false;
+          try { const mem = JSON.parse(r.membersJson || '[]'); return mem.includes(state.user.id) && mem.includes(u.id); } catch (_) { return false; }
+        });
+        return `
+          <button type="button" class="chat-room-btn" onclick="executeForwardToRoom('${dm ? dm.id : ''}', '${u.id}')" style="padding:10px 12px;border:1px solid var(--border);border-radius:10px;">
+            <span class="flex" style="gap:10px;">${renderAvatar(u, 36, 14)}<strong>${escapeHtml(u.name)}</strong></span>
+            <span class="btn btn-primary btn-sm">Send</span>
+          </button>
+        `;
+      }).join('')}
+    </div>
+  `);
+}
+
+async function executeForwardToRoom(targetRoomId, targetUserId) {
+  const ids = window._pendingForwardIds || [];
+  if (ids.length === 0) return;
+  let roomId = targetRoomId;
+  if (!roomId && targetUserId) {
+    const target = state.users.find(u => u.id === targetUserId);
+    const roomRes = await apiRequest('createChatRoom', {
+      companyId: state.user.companyId,
+      name: target ? target.name : 'Direct',
+      type: 'personal',
+      department: '',
+      members: [state.user.id, targetUserId],
+      createdBy: state.user.name
+    });
+    if (!roomRes.ok) {
+      showToast(roomRes.error || 'Could not open chat.', 'error');
+      return;
+    }
+    state.chatRooms.push(roomRes.room);
+    roomId = roomRes.room.id;
+  }
+  if (!roomId) return;
+
+  closeModal();
+  const res = await apiRequest('forwardMessages', {
+    companyId: state.user.companyId,
+    targetRoomId: roomId,
+    senderId: state.user.id,
+    senderName: state.user.name,
+    senderRole: state.user.role || '',
+    messageIds: ids
+  });
+  if (res.ok && Array.isArray(res.messages)) {
+    state.messages.push(...res.messages);
+    state.chatSelectMode = false;
+    state.selectedMsgIds = [];
+    window._pendingForwardIds = [];
+    renderCurrentPage();
+    showToast('Forwarded successfully.');
+  } else {
+    showToast(res.error || 'Forward failed.', 'error');
+  }
 }
 
 function openMediaFullModal(kind, url) {
