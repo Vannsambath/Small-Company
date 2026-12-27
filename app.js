@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.28.0';
-const APP_UPDATED_AT = '2026-12-27 23:56';
+const APP_VERSION = 'v1.29.0';
+const APP_UPDATED_AT = '2026-12-28 00:05';
 
 const DEFAULT_SHEET_URL = 'https://script.google.com/macros/s/AKfycbyO6q3Fdm6kZ3ot23udem_y5jMmKvm_2-58eynnyyVHHmCSckmgQqLufpdeKVZD7fV6/exec';
 
@@ -1072,6 +1072,23 @@ function startSessionHeartbeat() {
     } catch (e) {}
   }, 10000);
 }
+
+function sendOfflineBeacon() {
+  if (!state.user || !state.sheetUrl) return;
+  try {
+    const payload = JSON.stringify({
+      action: 'setUserOffline',
+      userId: state.user.id,
+      sessionToken: state.user.sessionToken || ''
+    });
+    if (navigator.sendBeacon) {
+      navigator.sendBeacon(state.sheetUrl, new Blob([payload], { type: 'text/plain;charset=utf-8' }));
+    }
+  } catch (e) {}
+}
+
+window.addEventListener('pagehide', sendOfflineBeacon);
+window.addEventListener('beforeunload', sendOfflineBeacon);
 
 function forceLogoutOtherDevice(msg) {
   if (state.sessionTimer) clearInterval(state.sessionTimer);
@@ -2147,11 +2164,9 @@ async function startDirectChatWithUser(userId) {
 function isUserOnline(u) {
   if (!u) return false;
   if (state.user && u.id === state.user.id) return true;
-  if (u.lastActiveAt) {
-    const ms = new Date(u.lastActiveAt).getTime();
-    return !isNaN(ms) && (Date.now() - ms) <= 120000;
-  }
-  return Boolean(u.activeSessionToken);
+  if (!u.lastActiveAt) return false;
+  const ms = new Date(u.lastActiveAt).getTime();
+  return !isNaN(ms) && (Date.now() - ms) <= 35000;
 }
 
 function renderOnlineDot(u) {
