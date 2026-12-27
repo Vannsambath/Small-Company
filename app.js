@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.18.0';
-const APP_UPDATED_AT = '2026-12-27 22:38';
+const APP_VERSION = 'v1.19.0';
+const APP_UPDATED_AT = '2026-12-27 22:41';
 
 const DEFAULT_SHEET_URL = 'https://script.google.com/macros/s/AKfycbyO6q3Fdm6kZ3ot23udem_y5jMmKvm_2-58eynnyyVHHmCSckmgQqLufpdeKVZD7fV6/exec';
 
@@ -2014,9 +2014,9 @@ function renderMessageSeenStatus(m, room) {
   }
   const latest = others[others.length - 1];
   const label = room && room.type !== 'personal'
-    ? `✓✓ Seen by ${others.map(o => escapeHtml(o.name)).join(', ')} • ${formatTime(latest.at)}`
-    : `✓✓ Seen • ${formatTime(latest.at)}`;
-  return `<div style="font-size:10px;opacity:0.9;text-align:right;margin-top:4px;font-weight:600;">${label}</div>`;
+    ? `✓✓ Seen by ${others.map(o => escapeHtml(o.name)).join(', ')}`
+    : `✓✓ Seen`;
+  return `<div title="Seen: ${escapeHtml(formatTime(latest.at))}" style="font-size:10px;opacity:0.9;text-align:right;margin-top:4px;font-weight:600;">${label}</div>`;
 }
 
 async function markCurrentRoomSeen() {
