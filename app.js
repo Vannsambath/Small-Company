@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.26.0';
-const APP_UPDATED_AT = '2026-12-27 23:42';
+const APP_VERSION = 'v1.27.0';
+const APP_UPDATED_AT = '2026-12-27 23:48';
 
 const DEFAULT_SHEET_URL = 'https://script.google.com/macros/s/AKfycbyO6q3Fdm6kZ3ot23udem_y5jMmKvm_2-58eynnyyVHHmCSckmgQqLufpdeKVZD7fV6/exec';
 
@@ -2634,36 +2634,73 @@ function openMediaFullModal(kind, url) {
     document.addEventListener('keydown', _onLightboxEsc);
     initFullImageZoom();
   } else if (kind === 'iframe') {
-    overlay.innerHTML = `${closeBtn}
-      <div id="lightbox-video-container" style="position:relative;width:min(94vw,840px);aspect-ratio:16/9;max-height:85vh;background:#111827;border-radius:12px;overflow:hidden;box-shadow:0 12px 36px rgba(0,0,0,0.55);">
-        <iframe id="lightbox-drive-iframe" src="${url}" style="border:none;width:100%;height:100%;display:block;" allow="autoplay; fullscreen" allowfullscreen></iframe>
-        <div style="position:absolute;top:6px;right:6px;width:52px;height:52px;background:#111827;border-radius:6px;z-index:2;"></div>
-        <button type="button" onclick="toggleLightboxFullscreen('lightbox-video-container')" title="Full Video" style="position:absolute;bottom:10px;right:10px;z-index:3;padding:6px 10px;border-radius:8px;border:1px solid rgba(255,255,255,0.28);background:rgba(15,23,42,0.75);color:#fff;font-size:13px;font-weight:700;cursor:pointer;">[ ]</button>
-      </div>`;
-    overlay.addEventListener('click', (e) => {
-      if (e.target === overlay) closeMediaLightbox();
-    });
-    document.body.appendChild(overlay);
-    document.addEventListener('keydown', _onLightboxEsc);
+    const cachedVid = window._localMediaCache && window._localMediaCache[url];
+    if (cachedVid) {
+      renderCustomVideoInLightbox(overlay, closeBtn, cachedVid);
+      return;
+    }
+    const idMatch = String(url).match(/\/d\/([a-zA-Z0-9_-]+)|[?&]id=([a-zA-Z0-9_-]+)/);
+    const driveId = idMatch ? (idMatch[1] || idMatch[2]) : '';
+    if (driveId) {
+      overlay.innerHTML = `${closeBtn}<div id="lb-vid-loading" style="color:#fff;font-size:15px;font-weight:600;padding:24px 32px;background:#1e293b;border-radius:12px;">⏳ Loading video...</div>`;
+      overlay.addEventListener('click', (e) => {
+        if (e.target === overlay) closeMediaLightbox();
+      });
+      document.body.appendChild(overlay);
+      document.addEventListener('keydown', _onLightboxEsc);
+      apiRequest('getDriveFile', { fileId: driveId }).then(res => {
+        if (!document.getElementById('media-lightbox-overlay')) return;
+        if (res && res.ok && res.dataUrl) {
+          window._localMediaCache = window._localMediaCache || {};
+          window._localMediaCache[url] = res.dataUrl;
+          renderCustomVideoInLightbox(overlay, closeBtn, res.dataUrl, true);
+        } else {
+          overlay.innerHTML = `${closeBtn}
+            <div id="lightbox-video-container" style="position:relative;width:min(94vw,840px);aspect-ratio:16/9;max-height:85vh;background:#111827;border-radius:12px;overflow:hidden;box-shadow:0 12px 36px rgba(0,0,0,0.55);">
+              <iframe id="lightbox-drive-iframe" src="${url}" style="border:none;width:100%;height:100%;display:block;" allow="autoplay; fullscreen" allowfullscreen></iframe>
+              <div style="position:absolute;top:6px;right:6px;width:52px;height:52px;background:#111827;border-radius:6px;z-index:2;"></div>
+              <button type="button" onclick="toggleLightboxFullscreen('lightbox-video-container')" title="Full Video" style="position:absolute;bottom:10px;right:10px;z-index:3;padding:6px 10px;border-radius:8px;border:1px solid rgba(255,255,255,0.28);background:rgba(15,23,42,0.75);color:#fff;font-size:13px;font-weight:700;cursor:pointer;">[ ]</button>
+            </div>`;
+        }
+      }).catch(() => {});
+    } else {
+      overlay.innerHTML = `${closeBtn}
+        <div id="lightbox-video-container" style="position:relative;width:min(94vw,840px);aspect-ratio:16/9;max-height:85vh;background:#111827;border-radius:12px;overflow:hidden;box-shadow:0 12px 36px rgba(0,0,0,0.55);">
+          <iframe id="lightbox-drive-iframe" src="${url}" style="border:none;width:100%;height:100%;display:block;" allow="autoplay; fullscreen" allowfullscreen></iframe>
+          <div style="position:absolute;top:6px;right:6px;width:52px;height:52px;background:#111827;border-radius:6px;z-index:2;"></div>
+          <button type="button" onclick="toggleLightboxFullscreen('lightbox-video-container')" title="Full Video" style="position:absolute;bottom:10px;right:10px;z-index:3;padding:6px 10px;border-radius:8px;border:1px solid rgba(255,255,255,0.28);background:rgba(15,23,42,0.75);color:#fff;font-size:13px;font-weight:700;cursor:pointer;">[ ]</button>
+        </div>`;
+      overlay.addEventListener('click', (e) => {
+        if (e.target === overlay) closeMediaLightbox();
+      });
+      document.body.appendChild(overlay);
+      document.addEventListener('keydown', _onLightboxEsc);
+    }
   } else {
-    overlay.innerHTML = `${closeBtn}
-      <div id="lightbox-video-container" style="display:flex;flex-direction:column;max-width:94vw;max-height:90vh;background:#0f172a;border-radius:12px;overflow:hidden;box-shadow:0 12px 36px rgba(0,0,0,0.6);">
-        <video id="lightbox-video" src="${url}" autoplay playsinline style="max-width:94vw;max-height:78vh;width:auto;height:auto;display:block;background:#000;" onclick="toggleLightboxVideoPlay()"></video>
-        <div style="display:flex;align-items:center;gap:8px;padding:8px 12px;background:#1e293b;color:#fff;">
-          <button type="button" id="lb-vid-play-btn" onclick="toggleLightboxVideoPlay()" title="Play / Pause" style="width:32px;height:32px;border-radius:8px;border:none;background:#2563eb;color:#fff;font-size:14px;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0;">⏸</button>
-          <button type="button" onclick="stopLightboxVideo()" title="Stop" style="width:32px;height:32px;border-radius:8px;border:none;background:#334155;color:#fff;font-size:13px;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0;">⏹</button>
-          <input type="range" id="lb-vid-seek" min="0" max="100" value="0" step="0.1" oninput="seekLightboxVideo(this.value)" style="flex:1;min-width:60px;accent-color:#3b82f6;cursor:pointer;" />
-          <span id="lb-vid-time" style="font-size:12px;font-variant-numeric:tabular-nums;color:#e2e8f0;flex-shrink:0;">0:00 / 0:00</span>
-          <button type="button" onclick="toggleLightboxFullscreen('lightbox-video-container')" title="Full Video" style="padding:5px 9px;border-radius:8px;border:1px solid rgba(255,255,255,0.25);background:#334155;color:#fff;font-size:13px;font-weight:700;cursor:pointer;flex-shrink:0;">[ ]</button>
-        </div>
-      </div>`;
+    renderCustomVideoInLightbox(overlay, closeBtn, url);
+  }
+}
+
+function renderCustomVideoInLightbox(overlay, closeBtn, videoUrl, alreadyMounted = false) {
+  overlay.innerHTML = `${closeBtn}
+    <div id="lightbox-video-container" style="display:flex;flex-direction:column;max-width:94vw;max-height:90vh;background:#0f172a;border-radius:12px;overflow:hidden;box-shadow:0 12px 36px rgba(0,0,0,0.6);">
+      <video id="lightbox-video" src="${videoUrl}" autoplay playsinline style="max-width:94vw;max-height:78vh;width:auto;height:auto;display:block;background:#000;" onclick="toggleLightboxVideoPlay()"></video>
+      <div style="display:flex;align-items:center;gap:8px;padding:8px 12px;background:#1e293b;color:#fff;">
+        <button type="button" id="lb-vid-play-btn" onclick="toggleLightboxVideoPlay()" title="Play / Pause" style="width:32px;height:32px;border-radius:8px;border:none;background:#2563eb;color:#fff;font-size:14px;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0;">⏸</button>
+        <button type="button" onclick="stopLightboxVideo()" title="Stop" style="width:32px;height:32px;border-radius:8px;border:none;background:#334155;color:#fff;font-size:13px;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0;">⏹</button>
+        <input type="range" id="lb-vid-seek" min="0" max="100" value="0" step="0.1" oninput="seekLightboxVideo(this.value)" style="flex:1;min-width:60px;accent-color:#3b82f6;cursor:pointer;" />
+        <span id="lb-vid-time" style="font-size:12px;font-variant-numeric:tabular-nums;color:#e2e8f0;flex-shrink:0;">0:00 / 0:00</span>
+        <button type="button" onclick="toggleLightboxFullscreen('lightbox-video-container')" title="Full Video" style="padding:5px 9px;border-radius:8px;border:1px solid rgba(255,255,255,0.25);background:#334155;color:#fff;font-size:13px;font-weight:700;cursor:pointer;flex-shrink:0;">[ ]</button>
+      </div>
+    </div>`;
+  if (!alreadyMounted) {
     overlay.addEventListener('click', (e) => {
       if (e.target === overlay) closeMediaLightbox();
     });
     document.body.appendChild(overlay);
     document.addEventListener('keydown', _onLightboxEsc);
-    initLightboxVideoEvents();
   }
+  initLightboxVideoEvents();
 }
 
 function initLightboxVideoEvents() {
