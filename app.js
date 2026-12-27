@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.24.0';
-const APP_UPDATED_AT = '2026-12-27 23:05';
+const APP_VERSION = 'v1.25.0';
+const APP_UPDATED_AT = '2026-12-27 23:15';
 
 const DEFAULT_SHEET_URL = 'https://script.google.com/macros/s/AKfycbyO6q3Fdm6kZ3ot23udem_y5jMmKvm_2-58eynnyyVHHmCSckmgQqLufpdeKVZD7fV6/exec';
 
@@ -2601,63 +2601,89 @@ async function executeForwardToRoom(targetRoomId, targetUserId) {
   }
 }
 
+function closeMediaLightbox() {
+  const ov = document.getElementById('media-lightbox-overlay');
+  if (ov) {
+    ov.querySelectorAll('video').forEach(v => { try { v.pause(); v.src = ''; } catch (e) {} });
+    ov.querySelectorAll('iframe').forEach(f => { try { f.src = 'about:blank'; } catch (e) {} });
+    ov.remove();
+  }
+  document.removeEventListener('keydown', _onLightboxEsc);
+}
+
+function _onLightboxEsc(e) {
+  if (e.key === 'Escape') closeMediaLightbox();
+}
+
 function openMediaFullModal(kind, url) {
   if (state.chatSelectMode) return;
+  closeMediaLightbox();
+
+  const overlay = document.createElement('div');
+  overlay.id = 'media-lightbox-overlay';
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,0.92);display:flex;align-items:center;justify-content:center;padding:12px;touch-action:none;';
+
+  const closeBtn = `<button type="button" onclick="closeMediaLightbox()" aria-label="Close" style="position:fixed;top:14px;right:14px;z-index:10002;width:38px;height:38px;border-radius:50%;border:none;background:rgba(255,255,255,0.18);color:#fff;font-size:20px;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center;">✕</button>`;
+
   if (kind === 'image') {
-    openModal('Full View — Image', `
-      <div class="flex-between mb-1">
-        <div class="flex">
-          <button type="button" class="btn btn-secondary btn-sm" onclick="zoomFullImage(-0.25)">➖ Zoom Out</button>
-          <span id="full-img-zoom-label" class="badge badge-blue">100%</span>
-          <button type="button" class="btn btn-secondary btn-sm" onclick="zoomFullImage(0.25)">➕ Zoom In</button>
-          <button type="button" class="btn btn-ghost btn-sm" onclick="zoomFullImage(0, true)">Reset</button>
-        </div>
-        <span class="muted">Scroll to zoom • Drag to move when zoomed</span>
-      </div>
-      <div id="full-img-stage" style="width:100%;height:72vh;overflow:hidden;background:#000;border-radius:8px;display:flex;align-items:center;justify-content:center;cursor:grab;user-select:none;">
-        <img id="full-zoom-img" src="${url}" draggable="false" style="max-width:100%;max-height:100%;object-fit:contain;transform:translate(0px,0px) scale(1);transition:transform 0.1s ease;" />
-      </div>
-    `, true);
+    overlay.innerHTML = `${closeBtn}<img id="full-zoom-img" src="${url}" draggable="false" style="max-width:96vw;max-height:92vh;object-fit:contain;border-radius:6px;transform:translate(0px,0px) scale(1);transform-origin:center center;touch-action:none;user-select:none;cursor:grab;" />`;
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) closeMediaLightbox();
+    });
+    document.body.appendChild(overlay);
+    document.addEventListener('keydown', _onLightboxEsc);
     initFullImageZoom();
   } else if (kind === 'iframe') {
-    openModal('Full View — Video', `<div style="position:relative;width:100%;height:75vh;"><iframe src="${url}" style="border:none;width:100%;height:100%;border-radius:8px;display:block;background:#000;" allow="autoplay" allowfullscreen></iframe><div style="position:absolute;top:6px;right:6px;width:56px;height:56px;background:#000;border-radius:6px;z-index:2;"></div></div>`, true);
+    overlay.innerHTML = `${closeBtn}<div style="position:relative;width:min(94vw,840px);aspect-ratio:16/9;max-height:85vh;background:#000;border-radius:10px;overflow:hidden;box-shadow:0 12px 36px rgba(0,0,0,0.5);"><iframe src="${url}" style="border:none;width:100%;height:100%;display:block;" allow="autoplay" allowfullscreen></iframe><div style="position:absolute;top:6px;right:6px;width:52px;height:52px;background:#000;border-radius:6px;z-index:2;"></div></div>`;
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) closeMediaLightbox();
+    });
+    document.body.appendChild(overlay);
+    document.addEventListener('keydown', _onLightboxEsc);
   } else {
-    openModal('Full View — Video', `<video src="${url}" controls autoplay playsinline style="width:100%;max-height:78vh;border-radius:8px;display:block;background:#000;"></video>`, true);
+    overlay.innerHTML = `${closeBtn}<video src="${url}" controls autoplay playsinline style="max-width:94vw;max-height:88vh;width:auto;height:auto;border-radius:10px;display:block;background:#000;box-shadow:0 12px 36px rgba(0,0,0,0.5);"></video>`;
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) closeMediaLightbox();
+    });
+    document.body.appendChild(overlay);
+    document.addEventListener('keydown', _onLightboxEsc);
   }
 }
 
-let _imgZoom = { scale: 1, x: 0, y: 0, dragging: false, sx: 0, sy: 0 };
+let _imgZoom = { scale: 1, x: 0, y: 0, dragging: false, sx: 0, sy: 0, pinchDist: 0, pinchScale: 1, lastTap: 0 };
 
 function applyFullImageTransform() {
   const img = document.getElementById('full-zoom-img');
-  const lbl = document.getElementById('full-img-zoom-label');
   if (img) img.style.transform = `translate(${_imgZoom.x}px, ${_imgZoom.y}px) scale(${_imgZoom.scale})`;
-  if (lbl) lbl.textContent = Math.round(_imgZoom.scale * 100) + '%';
 }
 
 function zoomFullImage(delta, reset = false) {
   if (reset) {
-    _imgZoom = { scale: 1, x: 0, y: 0, dragging: false, sx: 0, sy: 0 };
+    _imgZoom.scale = 1; _imgZoom.x = 0; _imgZoom.y = 0;
   } else {
-    _imgZoom.scale = Math.min(5, Math.max(0.5, Number((_imgZoom.scale + delta).toFixed(2))));
+    _imgZoom.scale = Math.min(5, Math.max(1, Number((_imgZoom.scale + delta).toFixed(2))));
     if (_imgZoom.scale <= 1) { _imgZoom.x = 0; _imgZoom.y = 0; }
   }
   applyFullImageTransform();
 }
 
 function initFullImageZoom() {
-  _imgZoom = { scale: 1, x: 0, y: 0, dragging: false, sx: 0, sy: 0 };
-  const stage = document.getElementById('full-img-stage');
-  if (!stage) return;
-  stage.addEventListener('wheel', (e) => {
+  _imgZoom = { scale: 1, x: 0, y: 0, dragging: false, sx: 0, sy: 0, pinchDist: 0, pinchScale: 1, lastTap: 0 };
+  const img = document.getElementById('full-zoom-img');
+  const overlay = document.getElementById('media-lightbox-overlay');
+  if (!img || !overlay) return;
+
+  img.addEventListener('wheel', (e) => {
     e.preventDefault();
-    zoomFullImage(e.deltaY < 0 ? 0.2 : -0.2);
+    zoomFullImage(e.deltaY < 0 ? 0.25 : -0.25);
   }, { passive: false });
-  stage.addEventListener('mousedown', (e) => {
+
+  img.addEventListener('mousedown', (e) => {
+    if (_imgZoom.scale <= 1) return;
     _imgZoom.dragging = true;
     _imgZoom.sx = e.clientX - _imgZoom.x;
     _imgZoom.sy = e.clientY - _imgZoom.y;
-    stage.style.cursor = 'grabbing';
+    img.style.cursor = 'grabbing';
   });
   window.addEventListener('mousemove', (e) => {
     if (!_imgZoom.dragging) return;
@@ -2667,8 +2693,59 @@ function initFullImageZoom() {
   });
   window.addEventListener('mouseup', () => {
     _imgZoom.dragging = false;
-    const st = document.getElementById('full-img-stage');
-    if (st) st.style.cursor = 'grab';
+    const im = document.getElementById('full-zoom-img');
+    if (im) im.style.cursor = _imgZoom.scale > 1 ? 'grab' : 'zoom-in';
+  });
+
+  img.addEventListener('touchstart', (e) => {
+    if (e.touches.length === 2) {
+      e.preventDefault();
+      _imgZoom.dragging = false;
+      _imgZoom.pinchDist = Math.hypot(
+        e.touches[0].clientX - e.touches[1].clientX,
+        e.touches[0].clientY - e.touches[1].clientY
+      );
+      _imgZoom.pinchScale = _imgZoom.scale;
+    } else if (e.touches.length === 1) {
+      const now = Date.now();
+      if (now - _imgZoom.lastTap < 280) {
+        if (_imgZoom.scale > 1.05) {
+          zoomFullImage(0, true);
+        } else {
+          _imgZoom.scale = 2.2;
+          applyFullImageTransform();
+        }
+      }
+      _imgZoom.lastTap = now;
+      if (_imgZoom.scale > 1) {
+        _imgZoom.dragging = true;
+        _imgZoom.sx = e.touches[0].clientX - _imgZoom.x;
+        _imgZoom.sy = e.touches[0].clientY - _imgZoom.y;
+      }
+    }
+  }, { passive: false });
+
+  img.addEventListener('touchmove', (e) => {
+    if (e.touches.length === 2 && _imgZoom.pinchDist > 0) {
+      e.preventDefault();
+      const dist = Math.hypot(
+        e.touches[0].clientX - e.touches[1].clientX,
+        e.touches[0].clientY - e.touches[1].clientY
+      );
+      _imgZoom.scale = Math.min(5, Math.max(1, Number((_imgZoom.pinchScale * (dist / _imgZoom.pinchDist)).toFixed(3))));
+      if (_imgZoom.scale <= 1) { _imgZoom.x = 0; _imgZoom.y = 0; }
+      applyFullImageTransform();
+    } else if (e.touches.length === 1 && _imgZoom.dragging && _imgZoom.scale > 1) {
+      e.preventDefault();
+      _imgZoom.x = e.touches[0].clientX - _imgZoom.sx;
+      _imgZoom.y = e.touches[0].clientY - _imgZoom.sy;
+      applyFullImageTransform();
+    }
+  }, { passive: false });
+
+  img.addEventListener('touchend', (e) => {
+    if (e.touches.length < 2) _imgZoom.pinchDist = 0;
+    if (e.touches.length === 0) _imgZoom.dragging = false;
   });
 }
 
