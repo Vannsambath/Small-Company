@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.27.0';
-const APP_UPDATED_AT = '2026-12-27 23:48';
+const APP_VERSION = 'v1.28.0';
+const APP_UPDATED_AT = '2026-12-27 23:56';
 
 const DEFAULT_SHEET_URL = 'https://script.google.com/macros/s/AKfycbyO6q3Fdm6kZ3ot23udem_y5jMmKvm_2-58eynnyyVHHmCSckmgQqLufpdeKVZD7fV6/exec';
 
@@ -2625,6 +2625,8 @@ function openMediaFullModal(kind, url) {
 
   const closeBtn = `<button type="button" onclick="closeMediaLightbox()" aria-label="Close" style="position:fixed;top:14px;right:14px;z-index:10002;width:38px;height:38px;border-radius:50%;border:none;background:rgba(255,255,255,0.18);color:#fff;font-size:20px;line-height:1;cursor:pointer;display:flex;align-items:center;justify-content:center;">✕</button>`;
 
+  const makeVideoDownloadBtn = (dlUrl) => `<button type="button" onclick="downloadLightboxVideo('${escapeHtml(dlUrl)}')" aria-label="Download Video" title="Download Video" style="position:fixed;top:14px;right:62px;z-index:10002;width:38px;height:38px;border-radius:50%;border:none;background:rgba(255,255,255,0.18);color:#fff;cursor:pointer;display:flex;align-items:center;justify-content:center;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></button>`;
+
   if (kind === 'image') {
     overlay.innerHTML = `${closeBtn}<img id="full-zoom-img" src="${url}" draggable="false" style="max-width:96vw;max-height:92vh;object-fit:contain;border-radius:6px;transform:translate(0px,0px) scale(1);transform-origin:center center;touch-action:none;user-select:none;cursor:grab;" />`;
     overlay.addEventListener('click', (e) => {
@@ -2634,15 +2636,17 @@ function openMediaFullModal(kind, url) {
     document.addEventListener('keydown', _onLightboxEsc);
     initFullImageZoom();
   } else if (kind === 'iframe') {
-    const cachedVid = window._localMediaCache && window._localMediaCache[url];
-    if (cachedVid) {
-      renderCustomVideoInLightbox(overlay, closeBtn, cachedVid);
-      return;
-    }
     const idMatch = String(url).match(/\/d\/([a-zA-Z0-9_-]+)|[?&]id=([a-zA-Z0-9_-]+)/);
     const driveId = idMatch ? (idMatch[1] || idMatch[2]) : '';
+    const directDlUrl = driveId ? `https://drive.google.com/uc?export=download&confirm=t&id=${driveId}` : url;
+    const dlBtn = makeVideoDownloadBtn(directDlUrl);
+    const cachedVid = window._localMediaCache && window._localMediaCache[url];
+    if (cachedVid) {
+      renderCustomVideoInLightbox(overlay, closeBtn + dlBtn, cachedVid);
+      return;
+    }
     if (driveId) {
-      overlay.innerHTML = `${closeBtn}<div id="lb-vid-loading" style="color:#fff;font-size:15px;font-weight:600;padding:24px 32px;background:#1e293b;border-radius:12px;">⏳ Loading video...</div>`;
+      overlay.innerHTML = `${dlBtn}${closeBtn}<div id="lb-vid-loading" style="color:#fff;font-size:15px;font-weight:600;padding:24px 32px;background:#1e293b;border-radius:12px;">⏳ Loading video...</div>`;
       overlay.addEventListener('click', (e) => {
         if (e.target === overlay) closeMediaLightbox();
       });
@@ -2653,9 +2657,9 @@ function openMediaFullModal(kind, url) {
         if (res && res.ok && res.dataUrl) {
           window._localMediaCache = window._localMediaCache || {};
           window._localMediaCache[url] = res.dataUrl;
-          renderCustomVideoInLightbox(overlay, closeBtn, res.dataUrl, true);
+          renderCustomVideoInLightbox(overlay, closeBtn + makeVideoDownloadBtn(res.dataUrl), res.dataUrl, true);
         } else {
-          overlay.innerHTML = `${closeBtn}
+          overlay.innerHTML = `${dlBtn}${closeBtn}
             <div id="lightbox-video-container" style="position:relative;width:min(94vw,840px);aspect-ratio:16/9;max-height:85vh;background:#111827;border-radius:12px;overflow:hidden;box-shadow:0 12px 36px rgba(0,0,0,0.55);">
               <iframe id="lightbox-drive-iframe" src="${url}" style="border:none;width:100%;height:100%;display:block;" allow="autoplay; fullscreen" allowfullscreen></iframe>
               <div style="position:absolute;top:6px;right:6px;width:52px;height:52px;background:#111827;border-radius:6px;z-index:2;"></div>
@@ -2664,7 +2668,7 @@ function openMediaFullModal(kind, url) {
         }
       }).catch(() => {});
     } else {
-      overlay.innerHTML = `${closeBtn}
+      overlay.innerHTML = `${dlBtn}${closeBtn}
         <div id="lightbox-video-container" style="position:relative;width:min(94vw,840px);aspect-ratio:16/9;max-height:85vh;background:#111827;border-radius:12px;overflow:hidden;box-shadow:0 12px 36px rgba(0,0,0,0.55);">
           <iframe id="lightbox-drive-iframe" src="${url}" style="border:none;width:100%;height:100%;display:block;" allow="autoplay; fullscreen" allowfullscreen></iframe>
           <div style="position:absolute;top:6px;right:6px;width:52px;height:52px;background:#111827;border-radius:6px;z-index:2;"></div>
@@ -2677,8 +2681,20 @@ function openMediaFullModal(kind, url) {
       document.addEventListener('keydown', _onLightboxEsc);
     }
   } else {
-    renderCustomVideoInLightbox(overlay, closeBtn, url);
+    renderCustomVideoInLightbox(overlay, closeBtn + makeVideoDownloadBtn(url), url);
   }
+}
+
+function downloadLightboxVideo(url) {
+  if (!url) return;
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `video_${Date.now()}.mp4`;
+  a.target = '_blank';
+  a.rel = 'noopener';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
 }
 
 function renderCustomVideoInLightbox(overlay, closeBtn, videoUrl, alreadyMounted = false) {
