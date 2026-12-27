@@ -280,18 +280,30 @@ tr:hover td { background: #fafbfd; }
 .msg-deleted-label { font-style: italic; color: #cbd5e1; display: inline-flex; align-items: center; gap: 5px; font-size: 13px; }
 .msg-bubble.msg-selected { outline: 2.5px solid #2563eb; outline-offset: 2px; box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.18); }
 .chat-context-menu {
-  position: fixed; z-index: 9999; min-width: 168px; background: #ffffff;
-  border: 1px solid var(--border); border-radius: 12px; padding: 6px;
-  box-shadow: 0 12px 28px rgba(15, 23, 42, 0.18); display: flex; flex-direction: column; gap: 2px;
+  position: fixed; z-index: 9999; min-width: 196px;
+  background: rgba(255, 255, 255, 0.96); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(226, 232, 240, 0.95); border-radius: 16px; padding: 6px;
+  box-shadow: 0 16px 40px rgba(15, 23, 42, 0.18), 0 2px 8px rgba(15, 23, 42, 0.06);
+  display: flex; flex-direction: column; gap: 3px;
 }
 .chat-context-item {
-  width: 100%; border: none; background: transparent; padding: 9px 12px;
-  border-radius: 8px; text-align: left; font-size: 14px; font-weight: 500;
-  color: var(--text); cursor: pointer; display: flex; align-items: center; gap: 8px;
+  width: 100%; border: none; background: transparent; padding: 8px 10px;
+  border-radius: 11px; text-align: left; font-size: 13.5px; font-weight: 600;
+  color: #0f172a; cursor: pointer; display: flex; align-items: center; gap: 10px;
+  transition: background 0.14s ease, transform 0.12s ease;
 }
-.chat-context-item:hover { background: var(--surface-alt); }
-.chat-context-item.danger { color: var(--danger); }
-.chat-context-item.danger:hover { background: var(--danger-soft); }
+.chat-context-item:hover { background: #f1f5f9; }
+.chat-context-item:active { transform: scale(0.98); }
+.chat-context-icon {
+  width: 28px; height: 28px; border-radius: 8px; display: inline-flex;
+  align-items: center; justify-content: center; flex-shrink: 0;
+  background: #eff6ff; color: #2563eb;
+}
+.chat-context-icon.select { background: #f1f5f9; color: #334155; }
+.chat-context-divider { height: 1px; background: #e2e8f0; margin: 3px 6px; }
+.chat-context-item.danger { color: #dc2626; }
+.chat-context-item.danger .chat-context-icon { background: #fef2f2; color: #dc2626; }
+.chat-context-item.danger:hover { background: #fef2f2; }
 .chat-select-bar {
   padding: 10px 14px; border-top: 1px solid var(--border); background: #eff6ff;
   display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-shrink: 0;

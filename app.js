@@ -1749,8 +1749,8 @@ function renderChat() {
                 <strong>${selectedMsgs.length} selected</strong>
               </div>
               <div class="flex" style="gap:8px;">
-                ${canForwardAny ? `<button type="button" class="btn btn-primary btn-sm" onclick="openForwardModal()">↪ Forward</button>` : ''}
-                ${canDeleteAny ? `<button type="button" class="btn btn-danger btn-sm" onclick="deleteSelectedMessages()">🗑 Delete</button>` : ''}
+                ${canForwardAny ? `<button type="button" class="btn btn-primary btn-sm" style="display:inline-flex;align-items:center;gap:6px;border-radius:10px;padding:7px 13px;" onclick="openForwardModal()"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 17 20 12 15 7"/><path d="M4 18v-2a4 4 0 0 1 4-4h12"/></svg> Forward</button>` : ''}
+                ${canDeleteAny ? `<button type="button" class="btn btn-danger btn-sm" style="display:inline-flex;align-items:center;gap:6px;border-radius:10px;padding:7px 13px;" onclick="deleteSelectedMessages()"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg> Delete</button>` : ''}
               </div>
             </div>
           `;
@@ -2051,9 +2051,18 @@ function openMsgContextMenu(x, y, msgId) {
   menu.id = 'chat-msg-context-menu';
   menu.className = 'chat-context-menu';
   menu.innerHTML = `
-    ${!isDeleted ? `<button type="button" class="chat-context-item" onclick="closeMsgContextMenu();openForwardModal(['${msg.id}'])">↪ Forward</button>` : ''}
-    <button type="button" class="chat-context-item" onclick="closeMsgContextMenu();enterMsgSelectMode('${msg.id}')">☑ Select</button>
-    ${allowDelete ? `<button type="button" class="chat-context-item danger" onclick="closeMsgContextMenu();deleteSelectedMessages(['${msg.id}'])">🗑 Delete</button>` : ''}
+    ${!isDeleted ? `<button type="button" class="chat-context-item" onclick="closeMsgContextMenu();openForwardModal(['${msg.id}'])">
+      <span class="chat-context-icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 17 20 12 15 7"/><path d="M4 18v-2a4 4 0 0 1 4-4h12"/></svg></span>
+      <span>Forward</span>
+    </button>` : ''}
+    <button type="button" class="chat-context-item" onclick="closeMsgContextMenu();enterMsgSelectMode('${msg.id}')">
+      <span class="chat-context-icon select"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"/><polyline points="9 12 11.5 14.5 16 9.5"/></svg></span>
+      <span>Select</span>
+    </button>
+    ${allowDelete ? `<div class="chat-context-divider"></div><button type="button" class="chat-context-item danger" onclick="closeMsgContextMenu();deleteSelectedMessages(['${msg.id}'])">
+      <span class="chat-context-icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg></span>
+      <span>Delete</span>
+    </button>` : ''}
   `;
   menu.addEventListener('click', ev => ev.stopPropagation());
   document.body.appendChild(menu);
