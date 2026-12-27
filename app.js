@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.21.0';
-const APP_UPDATED_AT = '2026-12-27 22:48';
+const APP_VERSION = 'v1.22.0';
+const APP_UPDATED_AT = '2026-12-27 22:55';
 
 const DEFAULT_SHEET_URL = 'https://script.google.com/macros/s/AKfycbyO6q3Fdm6kZ3ot23udem_y5jMmKvm_2-58eynnyyVHHmCSckmgQqLufpdeKVZD7fV6/exec';
 
@@ -1716,6 +1716,8 @@ function renderChat() {
         if (md.type === 'image') return '📷 Photo';
         if (md.type === 'video') return '🎥 Video';
         if (md.type === 'voice') return '🎤 Voice message';
+        if (md.type === 'file') return '📎 ' + (md.fileName || 'File');
+        if (md.type === 'location') return '📍 Location';
       } catch (e) {}
     }
     return raw;
@@ -1872,23 +1874,36 @@ function renderChat() {
           `;
         })() : `
         <form class="chat-input-bar" onsubmit="handleSendMessage(event)">
-          <div id="chat-normal-input-wrap" class="flex" style="gap:8px;width:100%;align-items:center;">
-            <div id="chat-tools-group" class="flex" style="gap:6px;">
-              <button type="button" class="chat-tool-btn" onclick="toggleEmojiPicker()" title="Emotions / Emoji">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" y1="9" x2="9.01" y2="9"/><line x1="15" y1="9" x2="15.01" y2="9"/></svg>
+          <div id="chat-normal-input-wrap" class="flex" style="gap:4px;width:100%;align-items:center;">
+            <button type="button" id="chat-plus-btn" class="chat-plus-btn" onclick="toggleChatPlusTray()" title="More (Location, Files)">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            </button>
+            <div id="chat-tools-group" class="flex" style="gap:2px;">
+              <button type="button" class="chat-icon-blue" onclick="document.getElementById('chat-camera-input').click()" title="Camera">
+                <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor"><path d="M9 3L7.17 5H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-3.17L15 3H9zm3 15a5 5 0 1 1 0-10 5 5 0 0 1 0 10zm0-2.2a2.8 2.8 0 1 0 0-5.6 2.8 2.8 0 0 0 0 5.6z"/></svg>
               </button>
-              <button type="button" class="chat-tool-btn" onclick="document.getElementById('chat-media-input').click()" title="Send Image or Video">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 15l-5-5L5 20"/></svg>
+              <button type="button" class="chat-icon-blue" onclick="document.getElementById('chat-media-input').click()" title="Photo / Video">
+                <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor"><path d="M21 19V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z"/></svg>
               </button>
-              <button type="button" id="chat-voice-btn" class="chat-tool-btn" onclick="toggleVoiceRecording()" title="Send Voice Message">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><line x1="12" y1="18" x2="12" y2="21"/><line x1="9" y1="21" x2="15" y2="21"/></svg>
+              <button type="button" id="chat-voice-btn" class="chat-icon-blue" onclick="toggleVoiceRecording()" title="Voice Message">
+                <svg width="21" height="21" viewBox="0 0 24 24" fill="currentColor"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5.3-3a5.3 5.3 0 0 1-10.6 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-1.7z"/></svg>
               </button>
             </div>
+            <input type="file" id="chat-camera-input" accept="image/*,video/*" capture="environment" class="hidden" onchange="handleChatMediaSelect(event)" />
             <input type="file" id="chat-media-input" accept="image/*,video/*" class="hidden" onchange="handleChatMediaSelect(event)" />
-            <button type="button" id="chat-tools-expand-btn" class="chat-tool-btn hidden" onclick="expandChatTools()" title="Show Tools" style="font-weight:700;font-size:16px;">&gt;</button>
-            <input type="text" id="chat-message-input" placeholder="Write a message..." onfocus="onChatInputFocus()" oninput="onChatInputChange()" onblur="onChatInputBlur()" />
-            <button type="submit" id="chat-send-btn" class="btn btn-primary hidden" title="Send" style="border-radius:50%;width:36px;height:36px;padding:0;flex-shrink:0;">
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+            <input type="file" id="chat-file-input" class="hidden" onchange="handleChatFileSelect(event)" />
+            <button type="button" id="chat-tools-expand-btn" class="chat-icon-blue hidden" onclick="expandChatTools()" title="Show Tools" style="font-weight:800;font-size:18px;">&gt;</button>
+            <div class="chat-msg-pill">
+              <input type="text" id="chat-message-input" placeholder="Message" onfocus="onChatInputFocus()" oninput="onChatInputChange()" onblur="onChatInputBlur()" />
+              <button type="button" class="chat-icon-blue" style="width:30px;height:30px;" onclick="toggleEmojiPicker()" title="Emoji">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-3.5 7.5a1.25 1.25 0 1 1 0 2.5 1.25 1.25 0 0 1 0-2.5zm7 0a1.25 1.25 0 1 1 0 2.5 1.25 1.25 0 0 1 0-2.5zM12 17.5c-2.33 0-4.31-1.46-5.11-3.5h10.22c-.8 2.04-2.78 3.5-5.11 3.5z"/></svg>
+              </button>
+            </div>
+            <button type="button" id="chat-like-btn" class="chat-icon-blue" onclick="sendQuickThumbsUp()" title="Send 👍">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M1 21h4V9H1v12zm22-11c0-1.1-.9-2-2-2h-6.31l.95-4.57.03-.32c0-.41-.17-.79-.44-1.06L14.17 1 7.59 7.59C7.22 7.95 7 8.45 7 9v10c0 1.1.9 2 2 2h9c.83 0 1.54-.5 1.84-1.22l3.02-7.05c.09-.23.14-.47.14-.73v-2z"/></svg>
+            </button>
+            <button type="submit" id="chat-send-btn" class="chat-icon-blue hidden" title="Send">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>
             </button>
           </div>
           <div id="chat-voice-bar" class="voice-record-bar hidden">
@@ -1909,6 +1924,20 @@ function renderChat() {
             </button>
           </div>
         </form>
+        <div id="chat-plus-tray" class="chat-plus-tray hidden">
+          <button type="button" class="chat-tray-item" onclick="sendChatLocation()">
+            <span class="chat-tray-pill" style="color:#2563eb;">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M21 3L3 10.53v.98l6.84 2.65L12.48 21h.98L21 3z"/></svg>
+            </span>
+            <span>Location</span>
+          </button>
+          <button type="button" class="chat-tray-item" onclick="document.getElementById('chat-file-input').click()">
+            <span class="chat-tray-pill" style="color:#9333ea;">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+            </span>
+            <span>Files</span>
+          </button>
+        </div>
         `}
       </div>
     </div>
@@ -1924,9 +1953,77 @@ function onChatInputFocus() {
 function onChatInputChange() {
   const inp = document.getElementById('chat-message-input');
   const sendBtn = document.getElementById('chat-send-btn');
-  if (inp && sendBtn) {
-    sendBtn.classList.toggle('hidden', inp.value.trim().length === 0);
+  const likeBtn = document.getElementById('chat-like-btn');
+  const hasText = Boolean(inp && inp.value.trim().length > 0);
+  if (sendBtn) sendBtn.classList.toggle('hidden', !hasText);
+  if (likeBtn) likeBtn.classList.toggle('hidden', hasText);
+}
+
+function toggleChatPlusTray(forceClose = false) {
+  const tray = document.getElementById('chat-plus-tray');
+  const btn = document.getElementById('chat-plus-btn');
+  if (!tray) return;
+  const open = forceClose ? false : tray.classList.contains('hidden');
+  tray.classList.toggle('hidden', !open);
+  if (btn) {
+    btn.innerHTML = open
+      ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>'
+      : '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>';
   }
+}
+
+async function sendQuickThumbsUp() {
+  if (!state.activeRoomId) return;
+  const res = await apiRequest('sendMessage', {
+    companyId: state.user.companyId,
+    roomId: state.activeRoomId,
+    senderId: state.user.id,
+    senderName: state.user.name,
+    senderRole: state.user.role,
+    text: '👍'
+  });
+  if (res.ok && res.message) {
+    state.messages.push(res.message);
+    state._forceScrollBottom = true;
+    renderCurrentPage();
+  }
+}
+
+async function sendChatLocation() {
+  toggleChatPlusTray(true);
+  if (!state.activeRoomId) return;
+  try {
+    showToast('Getting GPS location...', 'info');
+    const gps = await getCurrentGpsPosition();
+    const payloadText = '__MEDIA__:' + JSON.stringify({ type: 'location', lat: gps.lat, lng: gps.lng });
+    const res = await apiRequest('sendMessage', {
+      companyId: state.user.companyId,
+      roomId: state.activeRoomId,
+      senderId: state.user.id,
+      senderName: state.user.name,
+      senderRole: state.user.role,
+      text: payloadText
+    });
+    if (res.ok && res.message) {
+      state.messages.push(res.message);
+      state._forceScrollBottom = true;
+      renderCurrentPage();
+    }
+  } catch (err) {
+    showToast(err.message || 'Could not get GPS location.', 'error');
+  }
+}
+
+function handleChatFileSelect(e) {
+  toggleChatPlusTray(true);
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  e.target.value = '';
+  const reader = new FileReader();
+  reader.onload = () => {
+    sendMediaMessage('file', reader.result, '', file.name, file.type || 'application/octet-stream');
+  };
+  reader.readAsDataURL(file);
 }
 
 function onChatInputBlur() {
@@ -2129,6 +2226,17 @@ function renderChatMessageBody(m) {
         const localSrc = window._localMediaCache && window._localMediaCache[rawUrl];
         const audioSrc = localSrc || src;
         return `<audio src="${audioSrc}" data-drive-url="${escapeHtml(rawUrl)}" class="chat-media-audio" controls preload="metadata" onerror="loadDriveAudioFallback(this, '${rawUrl}')"></audio>`;
+      }
+      if (media.type === 'file') {
+        const fileLink = media.previewUrl || src;
+        return `<a href="${escapeHtml(fileLink)}" target="_blank" rel="noopener" style="display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:10px;background:rgba(15,23,42,0.12);color:inherit;text-decoration:none;margin-top:4px;">
+          <span style="font-size:20px;">📎</span>
+          <span style="min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;">${escapeHtml(media.fileName || 'Attached File')}</span>
+          <span style="font-size:12px;opacity:0.85;">Open ↗</span>
+        </a>`;
+      }
+      if (media.type === 'location') {
+        return renderMiniGoogleMap(media.lat, media.lng, `Location (${Number(media.lat).toFixed(5)}, ${Number(media.lng).toFixed(5)})`, 160);
       }
     } catch (e) {}
   }
@@ -2638,6 +2746,7 @@ async function sendMediaMessage(type, dataUrl, caption = '', fileName = '', mime
         type,
         url: finalUrl,
         previewUrl: up.previewUrl,
+        fileName,
         caption
       };
     } catch (err) {
@@ -2818,6 +2927,7 @@ async function handleSendMessage(e) {
   const text = input.value.trim();
   if (!text || !state.activeRoomId) return;
   input.value = '';
+  onChatInputChange();
   const res = await apiRequest('sendMessage', {
     companyId: state.user.companyId,
     roomId: state.activeRoomId,
@@ -2828,6 +2938,7 @@ async function handleSendMessage(e) {
   });
   if (res.ok) {
     state.messages.push(res.message);
+    state._forceScrollBottom = true;
     renderCurrentPage();
   }
 }
