@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.48.0';
-const APP_UPDATED_AT = '2026-12-28 15:46';
+const APP_VERSION = 'v1.49.0';
+const APP_UPDATED_AT = '2026-12-28 15:52';
 
 if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
   window.addEventListener('load', () => {
@@ -4460,11 +4460,16 @@ function renderApprovalDescription(rawDesc) {
     try { files = JSON.parse(raw.slice(idx + marker.length)); } catch (e) {}
   }
   const highlighted = escapeHtml(textPart).replace(/@([A-Za-z0-9_.\- ]+?)(?=\s|$|,|\.)/g, '<span style="color:#2563eb;font-weight:700;">@$1</span>');
+  let imgCount = 0;
   const filesHtml = files.length > 0 ? `
     <div class="flex" style="gap:6px;flex-wrap:wrap;margin-top:6px;">
       ${files.map(f => {
         if (f.isImage) {
-          return `<img src="${escapeHtml(f.url)}" onclick="openMediaFullModal('image','${escapeHtml(f.url)}')" title="${escapeHtml(f.name)}" style="width:42px;height:42px;object-fit:cover;border-radius:6px;border:1px solid var(--border);cursor:pointer;" />`;
+          imgCount++;
+          if (imgCount <= 10) {
+            return `<img src="${escapeHtml(f.url)}" onclick="openMediaFullModal('image','${escapeHtml(f.url)}')" title="${escapeHtml(f.name)}" style="width:42px;height:42px;object-fit:cover;border-radius:6px;border:1px solid var(--border);cursor:pointer;" />`;
+          }
+          return `<span onclick="openMediaFullModal('image','${escapeHtml(f.url)}')" class="badge badge-blue" style="cursor:pointer;">🖼️ ${escapeHtml(f.name)}</span>`;
         }
         return `<a href="${escapeHtml(f.previewUrl || f.url)}" target="_blank" rel="noopener" class="badge badge-blue" style="text-decoration:none;cursor:pointer;">📎 ${escapeHtml(f.name)}</a>`;
       }).join('')}
@@ -4507,22 +4512,37 @@ function renderApprovalFilesPreview() {
   if (!box) return;
   const files = window._aprPendingFiles || [];
   if (files.length === 0) {
-    box.innerHTML = '<div class="muted" style="font-size:12px;">No files attached (max 10 files).</div>';
+    box.innerHTML = '<div class="muted" style="font-size:12px;">No files attached (unlimited files • first 10 images show preview).</div>';
     return;
   }
+  let imgCount = 0;
   box.innerHTML = `
     <div class="flex" style="gap:8px;flex-wrap:wrap;margin-top:6px;">
-      ${files.map((f, i) => f.isImage ? `
-        <div style="position:relative;width:58px;height:58px;">
-          <img src="${f.dataUrl}" onclick="openMediaFullModal('image','${f.dataUrl}')" style="width:58px;height:58px;object-fit:cover;border-radius:8px;border:1px solid var(--border);cursor:pointer;" title="${escapeHtml(f.name)}" />
-          <button type="button" onclick="removeApprovalPendingFile(${i})" style="position:absolute;top:-6px;right:-6px;width:18px;height:18px;border-radius:50%;border:none;background:#dc2626;color:#fff;font-size:11px;cursor:pointer;line-height:1;">×</button>
-        </div>
-      ` : `
-        <div style="display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:8px;background:var(--surface-alt);border:1px solid var(--border);font-size:12.5px;">
-          <span onclick="openApprovalFilePopup(${i})" style="cursor:pointer;font-weight:600;color:#2563eb;">📎 ${escapeHtml(f.name)}</span>
-          <button type="button" onclick="removeApprovalPendingFile(${i})" style="border:none;background:transparent;color:#dc2626;font-weight:700;cursor:pointer;">×</button>
-        </div>
-      `).join('')}
+      ${files.map((f, i) => {
+        if (f.isImage) {
+          imgCount++;
+          if (imgCount <= 10) {
+            return `
+              <div style="position:relative;width:58px;height:58px;">
+                <img src="${f.dataUrl}" onclick="openMediaFullModal('image','${f.dataUrl}')" style="width:58px;height:58px;object-fit:cover;border-radius:8px;border:1px solid var(--border);cursor:pointer;" title="${escapeHtml(f.name)}" />
+                <button type="button" onclick="removeApprovalPendingFile(${i})" style="position:absolute;top:-6px;right:-6px;width:18px;height:18px;border-radius:50%;border:none;background:#dc2626;color:#fff;font-size:11px;cursor:pointer;line-height:1;">×</button>
+              </div>
+            `;
+          }
+          return `
+            <div style="display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:8px;background:var(--surface-alt);border:1px solid var(--border);font-size:12.5px;">
+              <span onclick="openMediaFullModal('image','${f.dataUrl}')" style="cursor:pointer;font-weight:600;color:#2563eb;">🖼️ ${escapeHtml(f.name)}</span>
+              <button type="button" onclick="removeApprovalPendingFile(${i})" style="border:none;background:transparent;color:#dc2626;font-weight:700;cursor:pointer;">×</button>
+            </div>
+          `;
+        }
+        return `
+          <div style="display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:8px;background:var(--surface-alt);border:1px solid var(--border);font-size:12.5px;">
+            <span onclick="openApprovalFilePopup(${i})" style="cursor:pointer;font-weight:600;color:#2563eb;">📎 ${escapeHtml(f.name)}</span>
+            <button type="button" onclick="removeApprovalPendingFile(${i})" style="border:none;background:transparent;color:#dc2626;font-weight:700;cursor:pointer;">×</button>
+          </div>
+        `;
+      }).join('')}
     </div>
   `;
 }
@@ -4549,12 +4569,8 @@ function handleApprovalFilesSelect(e) {
   e.target.value = '';
   if (!picked.length) return;
   window._aprPendingFiles = window._aprPendingFiles || [];
-  const remaining = 10 - window._aprPendingFiles.length;
-  if (remaining <= 0) return showToast('Maximum 10 files allowed.', 'error');
-  const slice = picked.slice(0, remaining);
-  if (picked.length > remaining) showToast(`Only ${remaining} more file(s) added (limit 10).`, 'error');
 
-  slice.forEach(file => {
+  picked.forEach(file => {
     const reader = new FileReader();
     reader.onload = () => {
       if (file.type.startsWith('image/')) {
@@ -4655,7 +4671,7 @@ function openNewApprovalModal() {
       </div>
       <div class="form-group">
         <div class="flex-between" style="margin-bottom:4px;">
-          <label style="margin-bottom:0;">Attachments (Images / Files • Max 10)</label>
+          <label style="margin-bottom:0;">Attachments (Images / Files)</label>
           <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('apr-file-input').click()">📎 Upload File</button>
         </div>
         <input type="file" id="apr-file-input" multiple class="hidden" onchange="handleApprovalFilesSelect(event)" />
