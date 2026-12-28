@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.65.0';
-const APP_UPDATED_AT = '2026-12-28 22:38';
+const APP_VERSION = 'v1.66.0';
+const APP_UPDATED_AT = '2026-12-28 22:42';
 
 const IMAGE_UPLOAD_MAX_DIM = 1200;
 const IMAGE_UPLOAD_QUALITY = 0.82;
@@ -3686,6 +3686,12 @@ function isUserInApproval(a) {
   return false;
 }
 
+function hasUserApproved(a, me) {
+  if (!a || !me) return false;
+  const lines = String(a.comment || '').split('\n').map(s => s.trim().toLowerCase());
+  return lines.some(l => l.startsWith('✅ approved by ') && l.includes('by ' + me + ' '));
+}
+
 function getFilteredApprovals() {
   const me = String(state.user?.name || '').trim().toLowerCase();
   const q = String(state.approvalSearch || '').trim().toLowerCase();
@@ -3693,6 +3699,8 @@ function getFilteredApprovals() {
     let matchesTab = false;
     if (state.approvalFilter === 'Pending') {
       matchesTab = a.status === 'Pending' && getCurrentApprovalStepName(a).trim().toLowerCase() === me;
+    } else if (state.approvalFilter === 'Approved') {
+      matchesTab = isUserInApproval(a) && (a.status === 'Approved' || (a.status === 'Pending' && hasUserApproved(a, me)));
     } else if (state.approvalFilter === 'All') {
       matchesTab = isUserInApproval(a);
     } else {
