@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.55.0';
-const APP_UPDATED_AT = '2026-12-28 21:10';
+const APP_VERSION = 'v1.56.0';
+const APP_UPDATED_AT = '2026-12-28 21:18';
 
 if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
   window.addEventListener('load', () => {
@@ -4466,8 +4466,30 @@ function openApprovalDetailModal(approvalId) {
   const reqUser = state.users.find(u => u.id === a.requesterId) || { name: a.requesterName };
   const aprUser = state.users.find(u => u.id === a.approverId) || { name: a.approverName };
   const flowMatch = String(a.description || '').match(/\[(?:Template:[^|\]]+\|\s*)?Flow:\s*([^\]]+)\]/);
-  const flowSteps = flowMatch ? flowMatch[1].split('→').map(s => s.trim()).filter(Boolean) : [];
+  const flowSteps = flowMatch ? flowMatch[1].split('→').map(s => s.trim().replace(/^\d+\.\s*/, '')).filter(Boolean) : [a.approverName].filter(Boolean);
   const commentsList = String(a.comment || '').split('\n').map(s => s.trim()).filter(Boolean);
+  const approvedEntries = commentsList.filter(l => l.startsWith('✅ Approved by '));
+  const approvedCount = flowSteps.filter(name =>
+    approvedEntries.some(l => l.toLowerCase().includes('by ' + name.toLowerCase() + ' '))
+  ).length;
+
+  const timelineItemsHtml = [];
+  flowSteps.forEach((stepName, idx) => {
+    const matchLine = approvedEntries.find(l => l.toLowerCase().includes('by ' + stepName.toLowerCase() + ' '));
+    const rejLine = commentsList.find(l => l.startsWith('❌ Rejected by ') && l.toLowerCase().includes('by ' + stepName.toLowerCase() + ' '));
+    if (matchLine) {
+      timelineItemsHtml.push(`<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border-radius:10px;background:#f0fdf4;border:1px solid #bbf7d0;color:#166534;font-size:13px;font-weight:600;"><span>${idx + 1}. ${escapeHtml(stepName)}</span><span>${escapeHtml(matchLine)}</span></div>`);
+    } else if (rejLine) {
+      timelineItemsHtml.push(`<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border-radius:10px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-size:13px;font-weight:600;"><span>${idx + 1}. ${escapeHtml(stepName)}</span><span>${escapeHtml(rejLine)}</span></div>`);
+    } else {
+      timelineItemsHtml.push(`<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border-radius:10px;background:#f8fafc;border:1px solid var(--border);color:#64748b;font-size:13px;"><span>${idx + 1}. <strong>${escapeHtml(stepName)}</strong></span><span>⏳ Pending</span></div>`);
+    }
+  });
+
+  const extraComments = commentsList.filter(l => !l.startsWith('✅ Approved by ') && !l.startsWith('❌ Rejected by '));
+  extraComments.forEach(line => {
+    timelineItemsHtml.push(`<div style="padding:8px 12px;border-radius:10px;background:#eff6ff;border:1px solid #bfdbfe;color:#0f172a;font-size:13px;font-weight:500;">${escapeHtml(line)}</div>`);
+  });
 
   openModal(`${a.type} — ${a.title}`, `
     <div style="display:flex;flex-direction:column;gap:14px;">
@@ -4506,9 +4528,14 @@ function openApprovalDetailModal(approvalId) {
 
       ${flowSteps.length > 0 ? `
         <div style="background:var(--surface-alt);padding:10px 12px;border-radius:10px;border:1px solid var(--border);">
-          <div style="font-size:11.5px;font-weight:700;color:#475569;margin-bottom:6px;">Approval Workflow</div>
-          <div class="stepper" style="margin:0;">
-            ${flowSteps.map(st => `<span class="step-item ${a.status === 'Approved' ? 'done' : 'current'}">${escapeHtml(st)}</span>`).join('<span class="muted">→</span>')}
+          <div class="flex-between" style="margin-bottom:6px;">
+            <span style="font-size:11.5px;font-weight:700;color:#475569;">Approval Progress (${approvedCount} / ${flowSteps.length} Approved)</span>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:5px;">
+            ${flowSteps.map((st, idx) => {
+              const done = approvedEntries.some(l => l.toLowerCase().includes('by ' + st.toLowerCase() + ' '));
+              return `<div style="display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600;color:${done ? '#166534' : '#475569'};"><span>${done ? '✅' : '⏳'}</span><span>${idx + 1}. ${escapeHtml(st)}</span></div>`;
+            }).join('')}
           </div>
         </div>
       ` : ''}
@@ -4521,16 +4548,9 @@ function openApprovalDetailModal(approvalId) {
       </div>
 
       <div style="border-top:1px solid var(--border);padding-top:12px;">
-        <div style="font-size:12.5px;font-weight:700;color:#0f172a;margin-bottom:8px;">💬 Comments &amp; Approval Activity (${commentsList.length})</div>
-        <div id="apr-comments-feed" style="display:flex;flex-direction:column;gap:8px;margin-bottom:10px;">
-          ${commentsList.length === 0 ? '<div class="muted" style="font-size:12.5px;">No comments or approval activity yet.</div>' : commentsList.map(line => {
-            const isApprovedLine = line.startsWith('✅');
-            const isRejectedLine = line.startsWith('❌');
-            const bg = isApprovedLine ? '#f0fdf4' : isRejectedLine ? '#fef2f2' : '#f8fafc';
-            const bd = isApprovedLine ? '#bbf7d0' : isRejectedLine ? '#fecaca' : 'var(--border)';
-            const col = isApprovedLine ? '#166534' : isRejectedLine ? '#991b1b' : '#0f172a';
-            return `<div style="padding:8px 12px;border-radius:10px;background:${bg};border:1px solid ${bd};color:${col};font-size:13px;font-weight:${(isApprovedLine || isRejectedLine) ? '600' : '500'};">${escapeHtml(line)}</div>`;
-          }).join('')}
+        <div style="font-size:12.5px;font-weight:700;color:#0f172a;margin-bottom:8px;">💬 Approval Activity &amp; Comments (${timelineItemsHtml.length})</div>
+        <div id="apr-comments-feed" style="display:flex;flex-direction:column;gap:6px;margin-bottom:10px;">
+          ${timelineItemsHtml.join('')}
         </div>
         <form class="flex" style="gap:8px;" onsubmit="postApprovalComment(event, '${a.id}')">
           <input type="text" id="apr-comment-input" placeholder="Write a comment..." required style="flex:1;padding:8px 12px;border:1px solid var(--border);border-radius:10px;font-size:13.5px;outline:none;" />
@@ -4906,13 +4926,29 @@ async function decideApproval(approvalId, decision) {
   const a = state.approvals.find(x => x.id === approvalId);
   const autoLine = `${decision === 'Approved' ? '✅ Approved' : '❌ Rejected'} by ${state.user.name} • ${formatTime(new Date().toISOString())}${note ? ' — ' + note : ''}`;
   const fullComment = (a && a.comment ? a.comment + '\n' : '') + autoLine;
-  const res = await apiRequest('decideApproval', { approvalId, decision, comment: fullComment });
+
+  let nextStatus = decision;
+  if (decision === 'Approved' && a) {
+    const flowMatch = String(a.description || '').match(/\[(?:Template:[^|\]]+\|\s*)?Flow:\s*([^\]]+)\]/);
+    const flowSteps = flowMatch ? flowMatch[1].split('→').map(s => s.trim().replace(/^\d+\.\s*/, '')).filter(Boolean) : [];
+    if (flowSteps.length > 1) {
+      const lines = fullComment.split('\n').map(s => s.trim());
+      const doneCount = flowSteps.filter(name =>
+        lines.some(l => l.startsWith('✅ Approved by ') && l.toLowerCase().includes('by ' + name.toLowerCase() + ' '))
+      ).length;
+      if (doneCount < flowSteps.length) {
+        nextStatus = 'Pending';
+      }
+    }
+  }
+
+  const res = await apiRequest('decideApproval', { approvalId, decision: nextStatus, comment: fullComment });
   if (res.ok) {
-    if (a) { a.status = decision; a.comment = fullComment; }
+    if (a) { a.status = nextStatus; a.comment = fullComment; }
     saveLocalCache();
     updateBadges();
     renderCurrentPage();
-    showToast(`Approval ${decision}`, 'success');
+    showToast(nextStatus === 'Pending' ? 'Your approval was recorded (waiting for remaining approvers).' : `Approval ${nextStatus}`, 'success');
   }
 }
 
