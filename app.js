@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.62.0';
-const APP_UPDATED_AT = '2026-12-28 22:24';
+const APP_VERSION = 'v1.63.0';
+const APP_UPDATED_AT = '2026-12-28 22:26';
 
 const IMAGE_UPLOAD_MAX_DIM = 1200;
 const IMAGE_UPLOAD_QUALITY = 0.82;
@@ -1283,7 +1283,8 @@ async function syncFromBackend(notify = false, section = '') {
 }
 
 function updateBadges() {
-  const pendingTasks = state.tasks.filter(t => t.status === 'Pending').length;
+  const visibleTasks = getVisibleWorkTasks();
+  const pendingTasks = visibleTasks.filter(t => t.status === 'Pending').length;
   const pendingApprovals = state.approvals.filter(a => canUserDecideApproval(a)).length;
   const activeOrders = state.saleOrders.filter(o => o.stage !== 'Completed').length;
   const lowStock = state.products.filter(p => Number(p.stock) <= Number(p.reorderLevel)).length;
@@ -3538,9 +3539,25 @@ async function submitNewChat(e) {
 // 4. WORK (PENDING & TASK WORK)
 // ==========================================
 
+function isApprovalLinkedTask(t) {
+  if (!t) return false;
+  return String(t.description || '').includes('[ApprovalId:') || String(t.title || '').startsWith('[Approval]');
+}
+
+function getVisibleWorkTasks() {
+  const meId = state.user?.id;
+  const meName = String(state.user?.name || '').trim().toLowerCase();
+  const isAdmin = state.user?.role === 'Admin';
+  return state.tasks.filter(t => {
+    if (isApprovalLinkedTask(t)) return false;
+    if (isAdmin) return true;
+    return t.assigneeId === meId || String(t.createdBy || '').trim().toLowerCase() === meName;
+  });
+}
+
 function renderWork() {
   const filters = ['All', 'Pending', 'In Progress', 'Completed', 'My Tasks'];
-  const list = state.tasks.filter(t => {
+  const list = getVisibleWorkTasks().filter(t => {
     if (state.workFilter === 'My Tasks') return t.assigneeId === state.user.id;
     if (state.workFilter !== 'All') return t.status === state.workFilter;
     return true;
@@ -3559,15 +3576,11 @@ function renderWork() {
             </tr>
           </thead>
           <tbody>
-            ${list.length === 0 ? '<tr><td colspan="7" class="muted">No tasks found.</td></tr>' : list.map(t => {
-              const aprMatch = String(t.description || '').match(/\[ApprovalId:([^\]]+)\]/);
-              const aprId = aprMatch ? aprMatch[1] : '';
-              const cleanDesc = String(t.description || '').replace(/\[ApprovalId:[^\]]+\]\n?/g, '');
-              return `
+            ${list.length === 0 ? '<tr><td colspan="7" class="muted">No tasks found.</td></tr>' : list.map(t => `
               <tr>
                 <td>
                   <strong>${escapeHtml(t.title)}</strong>
-                  ${renderApprovalDescription(cleanDesc)}
+                  <div class="muted">${escapeHtml(t.description || '')}</div>
                 </td>
                 <td>${escapeHtml(t.assigneeName)}</td>
                 <td>${escapeHtml(t.department)}</td>
@@ -3575,20 +3588,14 @@ function renderWork() {
                 <td>${escapeHtml(t.dueDate || '-')}</td>
                 <td><span class="badge ${t.status === 'Completed' ? 'badge-green' : t.status === 'In Progress' ? 'badge-blue' : 'badge-yellow'}">${escapeHtml(t.status)}</span></td>
                 <td>
-                  ${aprId && t.status !== 'Completed' ? `
-                    <div class="flex" style="gap:6px;">
-                      <button type="button" class="btn btn-success btn-sm" onclick="decideApprovalFromWork('${t.id}','${escapeHtml(aprId)}','Approved')">Approve</button>
-                      <button type="button" class="btn btn-danger btn-sm" onclick="decideApprovalFromWork('${t.id}','${escapeHtml(aprId)}','Rejected')">Reject</button>
-                    </div>
-                  ` : `
                   <select onchange="changeTaskStatus('${t.id}', this.value)" style="padding:4px 8px;border-radius:6px;border:1px solid var(--border);">
                     <option ${t.status === 'Pending' ? 'selected' : ''}>Pending</option>
                     <option ${t.status === 'In Progress' ? 'selected' : ''}>In Progress</option>
                     <option ${t.status === 'Completed' ? 'selected' : ''}>Completed</option>
-                  </select>`}
+                  </select>
                 </td>
               </tr>
-            `; }).join('')}
+            `).join('')}
           </tbody>
         </table>
       </div>
