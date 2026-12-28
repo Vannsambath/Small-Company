@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.53.0';
-const APP_UPDATED_AT = '2026-12-28 21:00';
+const APP_VERSION = 'v1.54.0';
+const APP_UPDATED_AT = '2026-12-28 21:05';
 
 if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
   window.addEventListener('load', () => {
@@ -4502,22 +4502,28 @@ function renderApprovalDescription(rawDesc) {
     try { files = JSON.parse(raw.slice(idx + marker.length)); } catch (e) {}
   }
   const highlighted = escapeHtml(textPart).replace(/@([A-Za-z0-9_.\- ]+?)(?=\s|$|,|\.)/g, '<span style="color:#2563eb;font-weight:700;">@$1</span>');
-  let imgCount = 0;
-  const filesHtml = files.length > 0 ? `
-    <div class="flex" style="gap:6px;flex-wrap:wrap;margin-top:6px;">
-      ${files.map(f => {
-        if (f.isImage) {
-          imgCount++;
-          if (imgCount <= 10) {
-            return `<img src="${escapeHtml(f.url)}" onclick="openMediaFullModal('image','${escapeHtml(f.url)}')" title="${escapeHtml(f.name)}" style="width:42px;height:42px;object-fit:cover;border-radius:6px;border:1px solid var(--border);cursor:pointer;" />`;
-          }
-          return `<span onclick="openMediaFullModal('image','${escapeHtml(f.url)}')" class="badge badge-blue" style="cursor:pointer;">🖼️ ${escapeHtml(f.name)}</span>`;
-        }
-        return `<a href="${escapeHtml(f.previewUrl || f.url)}" target="_blank" rel="noopener" class="badge badge-blue" style="text-decoration:none;cursor:pointer;">📎 ${escapeHtml(f.name)}</a>`;
-      }).join('')}
+  const thumbImages = [];
+  const filePills = [];
+  files.forEach(f => {
+    if (f.isImage && thumbImages.length < 10) {
+      thumbImages.push(f);
+    } else if (f.isImage) {
+      filePills.push(`<span onclick="openMediaFullModal('image','${escapeHtml(f.url)}')" class="badge badge-blue" style="cursor:pointer;padding:6px 11px;font-size:12.5px;">🖼️ ${escapeHtml(f.name)}</span>`);
+    } else {
+      filePills.push(`<a href="${escapeHtml(f.previewUrl || f.url)}" target="_blank" rel="noopener" class="badge badge-blue" style="text-decoration:none;cursor:pointer;padding:6px 11px;font-size:12.5px;">📎 ${escapeHtml(f.name)}</a>`);
+    }
+  });
+  const imagesGridHtml = thumbImages.length > 0 ? `
+    <div style="display:grid;grid-template-columns:repeat(5, minmax(0, 1fr));gap:10px;width:100%;margin-top:10px;">
+      ${thumbImages.map(f => `<img src="${escapeHtml(f.url)}" onclick="openMediaFullModal('image','${escapeHtml(f.url)}')" title="${escapeHtml(f.name)}" style="width:100%;aspect-ratio:1/1;object-fit:cover;border-radius:10px;border:1px solid var(--border);cursor:pointer;display:block;" />`).join('')}
     </div>
   ` : '';
-  return `<div class="muted" style="white-space:pre-line;">${highlighted}</div>${filesHtml}`;
+  const filesRowHtml = filePills.length > 0 ? `
+    <div class="flex" style="gap:8px;flex-wrap:wrap;margin-top:10px;">
+      ${filePills.join('')}
+    </div>
+  ` : '';
+  return `<div class="muted" style="white-space:pre-line;">${highlighted}</div>${imagesGridHtml}${filesRowHtml}`;
 }
 
 function onNewApprovalTemplateChange() {
