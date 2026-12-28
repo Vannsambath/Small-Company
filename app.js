@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.46.0';
-const APP_UPDATED_AT = '2026-12-28 14:52';
+const APP_VERSION = 'v1.47.0';
+const APP_UPDATED_AT = '2026-12-28 14:58';
 
 if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
   window.addEventListener('load', () => {
@@ -3647,10 +3647,16 @@ async function submitNewTask(e) {
 function renderApprovals() {
   const filters = ['Pending', 'Approved', 'Rejected', 'All'];
   const list = state.approvals.filter(a => state.approvalFilter === 'All' || a.status === state.approvalFilter);
+  const templates = getApprovalTemplates();
 
   return `
-    <div class="pill-tabs">
-      ${filters.map(f => `<button class="pill-tab ${state.approvalFilter === f ? 'active' : ''}" onclick="setApprovalFilter('${f}')">${f}</button>`).join('')}
+    <div class="flex-between" style="flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+      <div class="pill-tabs" style="margin-bottom:0;">
+        ${filters.map(f => `<button class="pill-tab ${state.approvalFilter === f ? 'active' : ''}" onclick="setApprovalFilter('${f}')">${f}</button>`).join('')}
+      </div>
+      <div class="flex" style="gap:8px;">
+        <button type="button" class="btn btn-secondary btn-sm" onclick="openCreateApprovalTemplateModal()">🧩 Create Template (${templates.length})</button>
+      </div>
     </div>
     <div class="card">
       <div class="table-wrap">
@@ -3737,8 +3743,10 @@ function renderApprovalPaletteHtml() {
     <button type="button" class="btn btn-secondary btn-sm" style="width:100%;margin-top:4px;border-style:dashed;font-weight:700;color:#2563eb;" onclick="createApprovalSubject()">
       + Create Subject
     </button>
-    <div style="margin-top:auto;padding-top:8px;">
-      <button type="submit" class="btn btn-primary btn-full">Submit Approval Flow</button>
+    <div style="margin-top:auto;padding-top:8px;border-top:1px solid var(--border);">
+      <label style="font-size:11px;font-weight:700;color:#475569;display:block;margin-bottom:4px;">Template Name</label>
+      <input type="text" id="apr-tpl-name" value="${escapeHtml(window._aprStudio?.templateName || '')}" oninput="if(window._aprStudio) window._aprStudio.templateName = this.value" placeholder="e.g. Purchase Flow" style="width:100%;padding:7px 9px;border:1px solid var(--border);border-radius:8px;font-size:12.5px;margin-bottom:8px;" />
+      <button type="submit" class="btn btn-primary btn-full btn-sm">💾 Save Template</button>
     </div>
   `;
 }
@@ -4335,11 +4343,52 @@ function updateApprovalFlowStep(idx, userId) {
   window._aprStudio.steps[idx] = userId;
 }
 
-function openNewApprovalModal() {
+function getApprovalTemplates() {
+  const cid = state.user ? (state.user.companyId || 'default') : 'default';
+  try {
+    const raw = localStorage.getItem('sc_approval_templates_' + cid);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch (e) {}
+  return [];
+}
+
+function saveApprovalTemplatesList(list) {
+  const cid = state.user ? (state.user.companyId || 'default') : 'default';
+  try { localStorage.setItem('sc_approval_templates_' + cid, JSON.stringify(list)); } catch (e) {}
+}
+
+function openCreateApprovalTemplateModal(editTplId = '') {
   const defaultApprover = (state.users.find(u => u.role === 'Admin') || state.users[0] || {}).id || '';
-  window._aprStudio = initDefaultAprGraph(defaultApprover);
-  openModal('Create & Submit Approval Flow', `
-    <form onsubmit="submitNewApproval(event)">
+  const templates = getApprovalTemplates();
+  const editing = editTplId ? templates.find(t => t.id === editTplId) : null;
+  if (editing && editing.studioState) {
+    window._aprStudio = JSON.parse(JSON.stringify(editing.studioState));
+    window._aprStudio.editingTemplateId = editing.id;
+    window._aprStudio.templateName = editing.name;
+  } else {
+    window._aprStudio = initDefaultAprGraph(defaultApprover);
+    window._aprStudio.editingTemplateId = '';
+    window._aprStudio.templateName = '';
+  }
+
+  const tplChips = templates.length > 0 ? `
+    <div class="flex" style="gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+      <span class="muted" style="font-size:12px;font-weight:600;">Saved Templates:</span>
+      ${templates.map(t => `
+        <span class="badge badge-blue" style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;padding:4px 9px;" onclick="openCreateApprovalTemplateModal('${t.id}')">
+          <span>🧩 ${escapeHtml(t.name)}</span>
+          <span onclick="event.stopPropagation();deleteApprovalTemplate('${t.id}')" style="color:#dc2626;font-weight:800;margin-left:3px;" title="Delete Template">×</span>
+        </span>
+      `).join('')}
+    </div>
+  ` : '';
+
+  openModal('Create Approval Template', `
+    ${tplChips}
+    <form onsubmit="saveApprovalTemplate(event)">
       <div class="n8n-studio">
         <div id="apr-flow-canvas" class="n8n-flow-canvas" style="margin-bottom:0;" onclick="onAprCanvasBlankClick(event)" ondragover="event.preventDefault()" ondrop="onAprDrop(event)">
           ${renderApprovalFlowCanvas()}
@@ -4356,51 +4405,132 @@ function openNewApprovalModal() {
   setTimeout(renderAprEdgesSvg, 30);
 }
 
+function deleteApprovalTemplate(tplId) {
+  if (!confirm('Delete this approval template?')) return;
+  const list = getApprovalTemplates().filter(t => t.id !== tplId);
+  saveApprovalTemplatesList(list);
+  openCreateApprovalTemplateModal('');
+}
+
+function saveApprovalTemplate(e) {
+  e.preventDefault();
+  const st = window._aprStudio;
+  if (!st || !st.subjectDropped) {
+    return showToast('Please drop or select a Subject node in the flow first.', 'error');
+  }
+  const nameInput = document.getElementById('apr-tpl-name');
+  const tplName = (nameInput ? nameInput.value : st.templateName || '').trim() || `${st.type} Flow`;
+  const aprNodes = st.nodes.filter(n => n.kind === 'approver');
+  const steps = aprNodes.map(n => {
+    const u = state.users.find(x => x.id === n.userId);
+    return { userId: n.userId, userName: u ? u.name : 'Manager' };
+  });
+
+  const list = getApprovalTemplates();
+  const tplObj = {
+    id: st.editingTemplateId || ('tpl_' + Date.now()),
+    name: tplName,
+    type: st.type,
+    steps,
+    studioState: JSON.parse(JSON.stringify(st)),
+    updatedAt: new Date().toISOString()
+  };
+  const idx = list.findIndex(t => t.id === tplObj.id);
+  if (idx >= 0) list[idx] = tplObj;
+  else list.push(tplObj);
+  saveApprovalTemplatesList(list);
+  closeModal();
+  renderCurrentPage();
+  showToast(`Template "${tplName}" saved!`, 'success');
+}
+
 function onAprCanvasBlankClick(e) {
   if (!e.target.closest('.n8n-node, .n8n-drop-zone')) {
     selectAprStudioNode('');
   }
 }
 
+function onNewApprovalTemplateChange() {
+  const sel = document.getElementById('apr-select-tpl');
+  const preview = document.getElementById('apr-tpl-preview');
+  if (!sel || !preview) return;
+  const templates = getApprovalTemplates();
+  const tpl = templates.find(t => t.id === sel.value);
+  if (!tpl) {
+    preview.innerHTML = '';
+    return;
+  }
+  const flowText = (tpl.steps || []).map((s, i) => `${i + 1}. ${s.userName}`).join(' → ');
+  preview.innerHTML = `
+    <div style="background:var(--surface-alt);border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:12px;">
+      <div style="font-size:12px;font-weight:700;color:#2563eb;">Subject: ${escapeHtml(tpl.type)}</div>
+      <div class="muted" style="font-size:12.5px;margin-top:3px;">Flow: ${escapeHtml(flowText || 'Default Approver')}</div>
+    </div>
+  `;
+}
+
+function openNewApprovalModal() {
+  const templates = getApprovalTemplates();
+  if (templates.length === 0) {
+    openModal('New Approval', `
+      <div style="text-align:center;padding:14px 8px;">
+        <div style="font-size:32px;margin-bottom:8px;">🧩</div>
+        <div style="font-size:16px;font-weight:700;margin-bottom:6px;">No Approval Templates Yet</div>
+        <p class="muted" style="margin-bottom:16px;">Please create an approval flow template first using <strong>Create Template</strong>.</p>
+        <button type="button" class="btn btn-primary" onclick="openCreateApprovalTemplateModal()">🧩 Create Template</button>
+      </div>
+    `);
+    return;
+  }
+  openModal('Submit Approval Request', `
+    <form onsubmit="submitNewApproval(event)">
+      <div class="form-group">
+        <label>Select Approval Template</label>
+        <select id="apr-select-tpl" onchange="onNewApprovalTemplateChange()" required>
+          ${templates.map(t => `<option value="${escapeHtml(t.id)}">${escapeHtml(t.name)} (${escapeHtml(t.type)})</option>`).join('')}
+        </select>
+      </div>
+      <div id="apr-tpl-preview"></div>
+      <div class="form-row">
+        <div class="form-group"><label>Title</label><input type="text" id="apr-sub-title" placeholder="Enter approval title..." required /></div>
+        <div class="form-group"><label>Amount ($)</label><input type="number" step="0.01" id="apr-sub-amount" value="0" /></div>
+      </div>
+      <div class="form-group"><label>Details / Justification</label><textarea id="apr-sub-desc" rows="3" placeholder="Describe details..."></textarea></div>
+      <button type="submit" class="btn btn-primary btn-full">Submit Approval Request</button>
+    </form>
+  `);
+  onNewApprovalTemplateChange();
+}
+
 async function submitNewApproval(e) {
   e.preventDefault();
-  const st = window._aprStudio;
-  if (!st || !st.subjectDropped) {
-    return showToast('Please drop or select a Subject node first.', 'error');
-  }
-  if (!String(st.title || '').trim()) {
-    selectAprStudioNode('subject');
-    setTimeout(() => document.getElementById('apr-title')?.focus(), 40);
-    return showToast('Please enter a Title for the approval.', 'error');
-  }
-  const aprNodes = st.nodes.filter(n => n.kind === 'approver');
-  const aid = aprNodes[0] ? aprNodes[0].userId : (state.users[0]?.id || '');
-  const approver = state.users.find(u => u.id === aid);
-  let desc = (st.desc || '').trim();
-  if (aprNodes.length > 1) {
-    const stepNames = aprNodes.map((n, i) => {
-      const u = state.users.find(x => x.id === n.userId);
-      return `${i + 1}. ${u ? u.name : 'Approver'}`;
-    }).join(' → ');
-    desc = (desc ? desc + '\n' : '') + `[Flow: ${stepNames}]`;
+  const tplId = document.getElementById('apr-select-tpl')?.value || '';
+  const tpl = getApprovalTemplates().find(t => t.id === tplId);
+  if (!tpl) return showToast('Please select a template.', 'error');
+  const steps = tpl.steps || [];
+  const firstStep = steps[0] || { userId: state.users[0]?.id || '', userName: state.users[0]?.name || 'Manager' };
+  let desc = (document.getElementById('apr-sub-desc')?.value || '').trim();
+  if (steps.length > 0) {
+    const stepNames = steps.map((s, i) => `${i + 1}. ${s.userName}`).join(' → ');
+    desc = (desc ? desc + '\n' : '') + `[Template: ${tpl.name} | Flow: ${stepNames}]`;
   }
   const res = await apiRequest('createApproval', {
     companyId: state.user.companyId,
-    type: st.type,
-    title: st.title,
-    amount: st.amount,
+    type: tpl.type,
+    title: document.getElementById('apr-sub-title').value,
+    amount: document.getElementById('apr-sub-amount').value,
     description: desc,
     requesterId: state.user.id,
     requesterName: state.user.name,
-    approverId: aid,
-    approverName: approver ? approver.name : 'Manager'
+    approverId: firstStep.userId,
+    approverName: firstStep.userName
   });
   if (res.ok) {
     state.approvals.unshift(res.approval);
     closeModal();
     updateBadges();
     renderCurrentPage();
-    showToast('Approval flow submitted!', 'success');
+    showToast('Approval submitted!', 'success');
   }
 }
 
