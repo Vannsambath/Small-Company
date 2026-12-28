@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.30.0';
-const APP_UPDATED_AT = '2026-12-28 00:12';
+const APP_VERSION = 'v1.31.0';
+const APP_UPDATED_AT = '2026-12-28 08:05';
 
 const DEFAULT_SHEET_URL = 'https://script.google.com/macros/s/AKfycbyO6q3Fdm6kZ3ot23udem_y5jMmKvm_2-58eynnyyVHHmCSckmgQqLufpdeKVZD7fV6/exec';
 
@@ -1739,6 +1739,7 @@ function renderChat() {
         if (md.type === 'voice') return '🎤 Voice message';
         if (md.type === 'file') return '📎 ' + (md.fileName || 'File');
         if (md.type === 'location') return '📍 Location';
+        if (md.type === 'bigEmoji') return md.emoji || '👍';
       } catch (e) {}
     }
     return raw;
@@ -1851,6 +1852,10 @@ function renderChat() {
               ? null
               : (isMine ? state.user : (state.users.find(u => u.id === m.senderId) || { name: m.senderName }));
             const isMediaCard = !isDeleted && (String(m.text || '').startsWith('__MEDIA__:'));
+            let isBigEmoji = false;
+            if (isMediaCard) {
+              try { isBigEmoji = JSON.parse(String(m.text || '').slice(10)).type === 'bigEmoji'; } catch (_) {}
+            }
             const dividerHtml = showDivider ? `<div class="msg-time-divider">${escapeHtml(formatTime(m.createdAt))}</div>` : '';
 
             if (isSystem) {
@@ -1865,7 +1870,7 @@ function renderChat() {
               : '';
 
             const bubbleHtml = `
-              <div class="msg-bubble ${isMine ? 'mine' : ''} ${isDeleted ? 'deleted' : ''} ${isSelected ? 'msg-selected' : ''}"
+              <div class="msg-bubble ${isMine ? 'mine' : ''} ${isDeleted ? 'deleted' : ''} ${isBigEmoji ? 'big-emoji-bubble' : ''} ${isSelected ? 'msg-selected' : ''}"
                 oncontextmenu="onMsgContextMenu(event, '${m.id}')" ontouchstart="onMsgTouchStart(event, '${m.id}')" ontouchmove="onMsgTouchMove(event)" ontouchend="onMsgTouchEnd()" ontouchcancel="onMsgTouchEnd()" onclick="onMsgBubbleClick(event, '${m.id}')">
                 <div>${renderChatMessageBody(m)}</div>
               </div>`;
@@ -1953,8 +1958,12 @@ function renderChat() {
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-3.5 7.5a1.25 1.25 0 1 1 0 2.5 1.25 1.25 0 0 1 0-2.5zm7 0a1.25 1.25 0 1 1 0 2.5 1.25 1.25 0 0 1 0-2.5zM12 17.5c-2.33 0-4.31-1.46-5.11-3.5h10.22c-.8 2.04-2.78 3.5-5.11 3.5z"/></svg>
               </button>
             </div>
-            <button type="button" id="chat-like-btn" class="chat-icon-blue" onclick="sendQuickThumbsUp()" title="Send 👍">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M1 21h4V9H1v12zm22-11c0-1.1-.9-2-2-2h-6.31l.95-4.57.03-.32c0-.41-.17-.79-.44-1.06L14.17 1 7.59 7.59C7.22 7.95 7 8.45 7 9v10c0 1.1.9 2 2 2h9c.83 0 1.54-.5 1.84-1.22l3.02-7.05c.09-.23.14-.47.14-.73v-2z"/></svg>
+            <button type="button" id="chat-like-btn" class="chat-icon-blue"
+              oncontextmenu="openQuickEmojiPicker(event)"
+              onmousedown="startQuickEmojiHold(event)" onmouseup="releaseQuickEmojiHold(event)" onmouseleave="cancelQuickEmojiHold()"
+              ontouchstart="startQuickEmojiHold(event)" ontouchend="releaseQuickEmojiHold(event)" ontouchcancel="cancelQuickEmojiHold()"
+              title="Tap or Hold to grow & send • Right-click to change emotion">
+              ${renderQuickEmojiIcon(getQuickEmoji())}
             </button>
             <button type="submit" id="chat-send-btn" class="chat-icon-blue hidden" title="Send">
               <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></svg>
@@ -2026,15 +2035,142 @@ function toggleChatPlusTray(forceClose = false) {
   }
 }
 
-async function sendQuickThumbsUp() {
+function getQuickEmoji() {
+  const uid = state.user ? state.user.id : 'default';
+  try {
+    return localStorage.getItem('sc_quick_emoji_' + uid) || '👍';
+  } catch (e) { return '👍'; }
+}
+
+function setQuickEmoji(em) {
+  const uid = state.user ? state.user.id : 'default';
+  try { localStorage.setItem('sc_quick_emoji_' + uid, em); } catch (e) {}
+  const btn = document.getElementById('chat-like-btn');
+  if (btn) btn.innerHTML = renderQuickEmojiIcon(em);
+  closeQuickEmojiPicker();
+}
+
+function renderQuickEmojiIcon(em) {
+  if (!em || em === '👍') {
+    return '<svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M1 21h4V9H1v12zm22-11c0-1.1-.9-2-2-2h-6.31l.95-4.57.03-.32c0-.41-.17-.79-.44-1.06L14.17 1 7.59 7.59C7.22 7.95 7 8.45 7 9v10c0 1.1.9 2 2 2h9c.83 0 1.54-.5 1.84-1.22l3.02-7.05c.09-.23.14-.47.14-.73v-2z"/></svg>';
+  }
+  return `<span style="font-size:21px;line-height:1;display:inline-flex;align-items:center;justify-content:center;">${escapeHtml(em)}</span>`;
+}
+
+function closeQuickEmojiPicker() {
+  const el = document.getElementById('quick-emoji-picker');
+  if (el) el.remove();
+  document.removeEventListener('click', closeQuickEmojiPicker);
+}
+
+function openQuickEmojiPicker(e) {
+  e.preventDefault();
+  e.stopPropagation();
+  cancelQuickEmojiHold();
+  closeQuickEmojiPicker();
+  const current = getQuickEmoji();
+  const options = ['👍','❤️','😂','😍','🥰','😮','😢','😡','🔥','🎉','👏','🙏','💯','🤝','✨','💪','🥳','😎'];
+  const picker = document.createElement('div');
+  picker.id = 'quick-emoji-picker';
+  picker.className = 'quick-emoji-picker';
+  picker.innerHTML = options.map(em => `
+    <button type="button" class="quick-emoji-opt ${em === current ? 'active' : ''}" onclick="setQuickEmoji('${em}')">${em}</button>
+  `).join('');
+  picker.addEventListener('click', ev => ev.stopPropagation());
+  document.body.appendChild(picker);
+
+  const rect = picker.getBoundingClientRect();
+  const left = Math.min(e.clientX - rect.width + 24, window.innerWidth - rect.width - 10);
+  const top = Math.max(10, e.clientY - rect.height - 12);
+  picker.style.left = Math.max(10, left) + 'px';
+  picker.style.top = top + 'px';
+  setTimeout(() => document.addEventListener('click', closeQuickEmojiPicker), 10);
+}
+
+let _qHoldTimer = null;
+let _qHoldStart = 0;
+let _qHoldScale = 1;
+let _qHoldActive = false;
+
+function startQuickEmojiHold(e) {
+  if (e.type === 'mousedown' && e.button !== 0) return;
+  if (e.type === 'touchstart') e.preventDefault();
+  cancelQuickEmojiHold();
+  const btn = document.getElementById('chat-like-btn');
+  if (!btn) return;
+  _qHoldActive = true;
+  _qHoldStart = Date.now();
+  _qHoldScale = 1;
+
+  const em = getQuickEmoji();
+  const rect = btn.getBoundingClientRect();
+  const floater = document.createElement('div');
+  floater.id = 'quick-emoji-floater';
+  floater.textContent = em;
+  floater.style.cssText = `position:fixed;left:${rect.left + rect.width / 2}px;top:${rect.top - 10}px;transform:translate(-50%, -100%) scale(1);font-size:28px;line-height:1;pointer-events:none;z-index:10001;transform-origin:center bottom;filter:drop-shadow(0 6px 12px rgba(0,0,0,0.18));`;
+  document.body.appendChild(floater);
+
+  _qHoldTimer = setInterval(() => {
+    if (!_qHoldActive) return;
+    const elapsed = Date.now() - _qHoldStart;
+    _qHoldScale = Math.min(2.8, 1 + (elapsed / 1300) * 1.8);
+    const wobble = Math.sin(elapsed / 55) * (elapsed > 220 ? 5 : 0);
+    floater.style.transform = `translate(-50%, -100%) scale(${_qHoldScale.toFixed(2)}) rotate(${wobble.toFixed(1)}deg)`;
+    btn.style.transform = `scale(${Math.min(1.35, 1 + (elapsed / 1300) * 0.35).toFixed(2)})`;
+  }, 30);
+}
+
+function cancelQuickEmojiHold() {
+  _qHoldActive = false;
+  clearInterval(_qHoldTimer);
+  _qHoldTimer = null;
+  const floater = document.getElementById('quick-emoji-floater');
+  if (floater) floater.remove();
+  const btn = document.getElementById('chat-like-btn');
+  if (btn) btn.style.transform = '';
+}
+
+function releaseQuickEmojiHold(e) {
+  if (!_qHoldActive) return;
+  if (e && e.type === 'mouseup' && e.button !== 0) return;
+  const elapsed = Date.now() - _qHoldStart;
+  const finalScale = _qHoldScale;
+  _qHoldActive = false;
+  clearInterval(_qHoldTimer);
+  _qHoldTimer = null;
+
+  const btn = document.getElementById('chat-like-btn');
+  if (btn) btn.style.transform = '';
+
+  const floater = document.getElementById('quick-emoji-floater');
+  if (floater) {
+    floater.style.setProperty('--qscale', String(finalScale.toFixed(2)));
+    floater.style.animation = 'quickEmojiFlyOut 0.34s ease-out forwards';
+    setTimeout(() => floater.remove(), 350);
+  }
+
+  const em = getQuickEmoji();
+  if (elapsed >= 250) {
+    const px = Math.round(28 * Math.min(2.6, Math.max(1.35, finalScale)));
+    sendQuickThumbsUp(em, px);
+  } else {
+    sendQuickThumbsUp(em, 0);
+  }
+}
+
+async function sendQuickThumbsUp(emoji = '', bigSizePx = 0) {
   if (!state.activeRoomId) return;
+  const em = emoji || getQuickEmoji();
+  const textPayload = bigSizePx > 0
+    ? '__MEDIA__:' + JSON.stringify({ type: 'bigEmoji', emoji: em, size: bigSizePx })
+    : em;
   const res = await apiRequest('sendMessage', {
     companyId: state.user.companyId,
     roomId: state.activeRoomId,
     senderId: state.user.id,
     senderName: state.user.name,
     senderRole: state.user.role,
-    text: '👍'
+    text: textPayload
   });
   if (res.ok && res.message) {
     state.messages.push(res.message);
@@ -2293,6 +2429,10 @@ function renderChatMessageBody(m) {
       }
       if (media.type === 'location') {
         return renderMiniGoogleMap(media.lat, media.lng, `Location (${Number(media.lat).toFixed(5)}, ${Number(media.lng).toFixed(5)})`, 160);
+      }
+      if (media.type === 'bigEmoji') {
+        const sz = Math.min(76, Math.max(32, Number(media.size) || 48));
+        return `<span style="font-size:${sz}px;line-height:1.1;display:inline-block;user-select:none;">${escapeHtml(media.emoji || '👍')}</span>`;
       }
     } catch (e) {}
   }

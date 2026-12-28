@@ -287,6 +287,24 @@ tr:hover td { background: #fafbfd; }
 .msg-quick-forward:hover { background: #cbd5e1; transform: scale(1.06); }
 .msg-bubble { max-width: 75%; padding: 9px 14px; border-radius: 18px; background: #e4e6eb; color: #0f172a; border: none; align-self: flex-start; -webkit-touch-callout: none; user-select: text; position: relative; transition: outline 0.12s ease, opacity 0.15s ease; font-size: 14.5px; line-height: 1.4; }
 .msg-bubble.mine { background: #2563eb; color: #fff; align-self: flex-end; }
+.msg-bubble.big-emoji-bubble { background: transparent !important; border: none !important; padding: 2px 4px !important; box-shadow: none !important; }
+.quick-emoji-picker {
+  position: fixed; z-index: 9999; display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px;
+  padding: 10px; border-radius: 16px; background: rgba(255, 255, 255, 0.97);
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--border); box-shadow: 0 14px 34px rgba(15, 23, 42, 0.22);
+}
+.quick-emoji-opt {
+  width: 38px; height: 38px; border: none; background: transparent; border-radius: 10px;
+  font-size: 22px; cursor: pointer; display: flex; align-items: center; justify-content: center;
+  transition: transform 0.12s ease, background 0.12s ease;
+}
+.quick-emoji-opt:hover { background: #eff6ff; transform: scale(1.18); }
+.quick-emoji-opt.active { background: #dbeafe; outline: 2px solid #2563eb; }
+@keyframes quickEmojiFlyOut {
+  0% { opacity: 1; transform: translate(-50%, 0) scale(var(--qscale, 1.8)); }
+  100% { opacity: 0; transform: translate(-50%, -68px) scale(calc(var(--qscale, 1.8) * 1.25)); }
+}
 .msg-bubble.deleted { background: #1e293b !important; color: #cbd5e1 !important; border-color: #334155 !important; }
 .msg-bubble.deleted .msg-meta { color: #94a3b8 !important; }
 .msg-deleted-label { font-style: italic; color: #cbd5e1; display: inline-flex; align-items: center; gap: 5px; font-size: 13px; }
