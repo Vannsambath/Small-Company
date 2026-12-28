@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.49.0';
-const APP_UPDATED_AT = '2026-12-28 15:52';
+const APP_VERSION = 'v1.50.0';
+const APP_UPDATED_AT = '2026-12-28 15:56';
 
 if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
   window.addEventListener('load', () => {
@@ -4495,7 +4495,10 @@ function onNewApprovalTemplateChange() {
   const stData = tpl.studioState || {};
   if (titleEl) titleEl.value = stData.title || tpl.name || '';
   if (amtEl && stData.amount !== undefined) amtEl.value = stData.amount || '0';
-  if (descEl && stData.desc) descEl.value = stData.desc;
+  if (descEl && stData.desc) {
+    descEl.value = stData.desc;
+    autoResizeTextarea(descEl);
+  }
   if (modalTitle) modalTitle.textContent = `Submit Approval Request — ${tpl.name}`;
 
   const flowText = (tpl.steps || []).map((s, i) => `${i + 1}. ${s.userName}`).join(' → ');
@@ -4598,7 +4601,16 @@ function handleApprovalFilesSelect(e) {
   });
 }
 
+function autoResizeTextarea(el) {
+  if (!el) return;
+  el.style.height = 'auto';
+  const maxH = 320;
+  el.style.height = Math.max(74, Math.min(maxH, el.scrollHeight)) + 'px';
+  el.style.overflowY = el.scrollHeight > maxH ? 'auto' : 'hidden';
+}
+
 function onApprovalDescInput(el) {
+  autoResizeTextarea(el);
   const box = document.getElementById('apr-mention-list');
   if (!el || !box) return;
   const pos = el.selectionStart || 0;
@@ -4632,6 +4644,7 @@ function insertApprovalMention(name) {
   const before = el.value.slice(0, pos).replace(/@([^\s@]*)$/, '@' + name + ' ');
   const after = el.value.slice(pos);
   el.value = before + after;
+  autoResizeTextarea(el);
   if (box) box.classList.add('hidden');
   el.focus();
   el.setSelectionRange(before.length, before.length);
@@ -4666,7 +4679,7 @@ function openNewApprovalModal() {
       </div>
       <div class="form-group" style="position:relative;">
         <label>Details / Justification <span class="muted">(type @ to mention staff)</span></label>
-        <textarea id="apr-sub-desc" rows="3" placeholder="Describe details... (type @name to mention staff)" oninput="onApprovalDescInput(this)"></textarea>
+        <textarea id="apr-sub-desc" rows="2" placeholder="Describe details... (type @name to mention staff)" style="min-height:74px;overflow-y:hidden;resize:none;" oninput="onApprovalDescInput(this)"></textarea>
         <div id="apr-mention-list" class="hidden" style="position:absolute;left:0;right:0;top:100%;z-index:50;background:#fff;border:1px solid var(--border);border-radius:10px;box-shadow:0 10px 24px rgba(15,23,42,0.14);max-height:180px;overflow-y:auto;"></div>
       </div>
       <div class="form-group">
