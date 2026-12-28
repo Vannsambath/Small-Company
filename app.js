@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.37.0';
-const APP_UPDATED_AT = '2026-12-28 13:58';
+const APP_VERSION = 'v1.39.0';
+const APP_UPDATED_AT = '2026-12-28 14:12';
 
 if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
   window.addEventListener('load', () => {
@@ -3690,64 +3690,83 @@ function renderApprovals() {
 
 function setApprovalFilter(f) { state.approvalFilter = f; renderCurrentPage(); }
 
-function renderApprovalFlowCanvas() {
-  const steps = window._approvalFlowSteps || [state.users[0]?.id || ''];
-  const typeEl = document.getElementById('apr-type');
-  const amtEl = document.getElementById('apr-amount');
-  const curType = typeEl ? typeEl.value : 'Expense';
-  const curAmt = amtEl ? Number(amtEl.value || 0).toFixed(2) : '0.00';
+const APPROVAL_SUBJECTS = [
+  { key: 'Expense', icon: '💰', bg: '#dcfce7', color: '#16a34a', label: 'Expense' },
+  { key: 'Purchase', icon: '🛒', bg: '#e0f2fe', color: '#0284c7', label: 'Purchase' },
+  { key: 'Discount', icon: '🏷️', bg: '#fef3c7', color: '#d97706', label: 'Discount' },
+  { key: 'Leave / OT', icon: '🌴', bg: '#f3e8ff', color: '#9333ea', label: 'Leave / OT' },
+  { key: 'Stock Adjustment', icon: '📦', bg: '#fee2e2', color: '#dc2626', label: 'Stock Adjust' },
+  { key: 'Approver', icon: '👤', bg: '#dbeafe', color: '#2563eb', label: 'Approver Step' }
+];
 
-  const arrowSvg = `<div class="n8n-conn"><svg width="34" height="20" viewBox="0 0 34 20"><circle cx="3" cy="10" r="2.5" fill="#94a3b8"/><line x1="5" y1="10" x2="27" y2="10" stroke="#94a3b8" stroke-width="1.8"/><polygon points="26,6 33,10 26,14" fill="#94a3b8"/></svg></div>`;
+function renderApprovalFlowCanvas() {
+  const st = window._aprStudio || { subjectDropped: false, type: 'Expense', amount: '0', title: '', desc: '', steps: [state.users[0]?.id || ''], selectedNode: '' };
+  const subjMeta = APPROVAL_SUBJECTS.find(s => s.key === st.type) || APPROVAL_SUBJECTS[0];
+  const arrowSvg = `<div class="n8n-conn"><svg width="32" height="20" viewBox="0 0 32 20"><circle cx="3" cy="10" r="2.5" fill="#94a3b8"/><line x1="5" y1="10" x2="25" y2="10" stroke="#94a3b8" stroke-width="1.8"/><polygon points="24,6 31,10 24,14" fill="#94a3b8"/></svg></div>`;
+  const fourPlusPorts = (insertIdx) => `
+    <button type="button" class="n8n-port-plus top" onclick="event.stopPropagation();insertApprovalFlowStep(${insertIdx})" title="Add Step">+</button>
+    <button type="button" class="n8n-port-plus right" onclick="event.stopPropagation();insertApprovalFlowStep(${insertIdx})" title="Add Step After">+</button>
+    <button type="button" class="n8n-port-plus bottom" onclick="event.stopPropagation();insertApprovalFlowStep(${insertIdx})" title="Add Step">+</button>
+    <button type="button" class="n8n-port-plus left" onclick="event.stopPropagation();insertApprovalFlowStep(${Math.max(0, insertIdx - 1)})" title="Add Step Before">+</button>
+  `;
 
   return `
     <div class="n8n-flow-row">
-      <div class="n8n-node active-step">
-        <div class="n8n-node-icon" style="background:#dcfce7;color:#16a34a;">📅</div>
-        <div class="n8n-node-title">Submit Request</div>
-        <div class="n8n-node-sub">${escapeHtml(curType)} • $${curAmt}</div>
-      </div>
+      ${st.subjectDropped ? `
+        <div class="n8n-node ${st.selectedNode === 'subject' ? 'active-step' : ''}" style="cursor:pointer;" onclick="selectAprStudioNode('subject')">
+          ${fourPlusPorts(0)}
+          <button type="button" class="n8n-node-remove" onclick="event.stopPropagation();clearAprSubjectNode()" title="Remove">×</button>
+          <div class="n8n-node-icon" style="background:${subjMeta.bg};color:${subjMeta.color};">${subjMeta.icon}</div>
+          <div class="n8n-node-title">${escapeHtml(st.type)}</div>
+          <div class="n8n-node-sub">${escapeHtml(st.title || ('$' + Number(st.amount || 0).toFixed(2)))}</div>
+        </div>
+      ` : `
+        <div class="n8n-drop-zone" ondragover="onAprDragOver(event)" ondragleave="onAprDragLeave(event)" ondrop="onAprDrop(event)">
+          <span style="font-size:18px;margin-bottom:2px;">⬇</span>
+          <span>Drop Subject Here</span>
+        </div>
+      `}
 
-      ${steps.map((uid, idx) => `
+      ${st.steps.map((uid, idx) => `
         ${arrowSvg}
-        <div class="n8n-node active-step">
-          ${steps.length > 1 ? `<button type="button" class="n8n-node-remove" onclick="removeApprovalFlowStep(${idx})" title="Remove Step">×</button>` : ''}
+        <div class="n8n-node ${st.selectedNode === 'step_' + idx ? 'active-step' : ''}" style="cursor:pointer;" onclick="selectAprStudioNode('step_${idx}')">
+          ${fourPlusPorts(idx + 1)}
+          ${st.steps.length > 1 ? `<button type="button" class="n8n-node-remove" onclick="event.stopPropagation();removeApprovalFlowStep(${idx})" title="Remove Step">×</button>` : ''}
           <div class="n8n-node-icon" style="background:#dbeafe;color:#2563eb;">👤</div>
           <div class="n8n-node-title">Approver ${idx + 1}</div>
-          <select class="n8n-node-select" onchange="updateApprovalFlowStep(${idx}, this.value)">
+          <select class="n8n-node-select" onclick="event.stopPropagation()" onchange="updateApprovalFlowStep(${idx}, this.value)">
             ${state.users.map(u => `<option value="${u.id}" ${u.id === uid ? 'selected' : ''}>${escapeHtml(u.name)} (${escapeHtml(u.role)})</option>`).join('')}
           </select>
         </div>
       `).join('')}
 
       ${arrowSvg}
-      <button type="button" class="n8n-add-btn" onclick="addApprovalFlowStep()" title="Add Approver Step">+</button>
-      ${arrowSvg}
-
       <div class="n8n-node">
+        ${fourPlusPorts(st.steps.length)}
         <div class="n8n-node-icon" style="background:#fef3c7;color:#d97706;">🔀</div>
         <div class="n8n-node-title">IF Decision</div>
         <div class="n8n-node-sub">Approve / Reject</div>
       </div>
 
-      <div class="n8n-conn" style="width:28px;">
-        <svg width="28" height="72" viewBox="0 0 28 72">
-          <path d="M 0 36 C 14 36, 12 14, 28 14" fill="none" stroke="#16a34a" stroke-width="1.8"/>
-          <path d="M 0 36 C 14 36, 12 58, 28 58" fill="none" stroke="#dc2626" stroke-width="1.8"/>
+      <div class="n8n-conn" style="width:26px;">
+        <svg width="26" height="72" viewBox="0 0 26 72">
+          <path d="M 0 36 C 13 36, 11 14, 26 14" fill="none" stroke="#16a34a" stroke-width="1.8"/>
+          <path d="M 0 36 C 13 36, 11 58, 26 58" fill="none" stroke="#dc2626" stroke-width="1.8"/>
         </svg>
       </div>
 
       <div class="n8n-branches">
         <div class="n8n-branch-row">
           <span class="n8n-branch-tag" style="background:#dcfce7;color:#15803d;">true</span>
-          <div class="n8n-node" style="width:112px;padding:7px 6px;border-color:#86efac;">
-            <div class="n8n-node-icon" style="width:28px;height:28px;font-size:14px;background:#dcfce7;color:#16a34a;margin-bottom:3px;">✅</div>
+          <div class="n8n-node" style="width:104px;padding:7px 6px;border-color:#86efac;">
+            <div class="n8n-node-icon" style="width:26px;height:26px;font-size:13px;background:#dcfce7;color:#16a34a;margin-bottom:3px;">✅</div>
             <div class="n8n-node-title" style="font-size:11px;">Approved</div>
           </div>
         </div>
         <div class="n8n-branch-row">
           <span class="n8n-branch-tag" style="background:#fee2e2;color:#b91c1c;">false</span>
-          <div class="n8n-node" style="width:112px;padding:7px 6px;border-color:#fca5a5;">
-            <div class="n8n-node-icon" style="width:28px;height:28px;font-size:14px;background:#fee2e2;color:#dc2626;margin-bottom:3px;">❌</div>
+          <div class="n8n-node" style="width:104px;padding:7px 6px;border-color:#fca5a5;">
+            <div class="n8n-node-icon" style="width:26px;height:26px;font-size:13px;background:#fee2e2;color:#dc2626;margin-bottom:3px;">❌</div>
             <div class="n8n-node-title" style="font-size:11px;">Rejected</div>
           </div>
         </div>
@@ -3756,61 +3775,169 @@ function renderApprovalFlowCanvas() {
   `;
 }
 
-function refreshApprovalFlowCanvas() {
-  const el = document.getElementById('apr-flow-canvas');
-  if (el) el.innerHTML = renderApprovalFlowCanvas();
+function renderAprNodeInspector() {
+  const st = window._aprStudio;
+  if (!st || !st.subjectDropped) {
+    return `<div class="n8n-node-inspector muted" style="text-align:center;">Drag a <strong>Subject</strong> from the right (or tap it) and drop it on the left flow to enter details below.</div>`;
+  }
+  return `
+    <div class="n8n-node-inspector">
+      <div class="flex-between mb-1">
+        <strong style="font-size:13px;color:#2563eb;">📝 Input Information — ${escapeHtml(st.type)}</strong>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="clearAprSubjectNode()">Clear</button>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label>Subject / Type</label>
+          <select id="apr-type" onchange="syncAprStudioFields()">
+            ${['Expense', 'Purchase', 'Discount', 'Leave / OT', 'Stock Adjustment'].map(t => `<option ${st.type === t ? 'selected' : ''}>${t}</option>`).join('')}
+          </select>
+        </div>
+        <div class="form-group"><label>Amount ($)</label><input type="number" step="0.01" id="apr-amount" value="${escapeHtml(st.amount)}" oninput="syncAprStudioFields()" /></div>
+      </div>
+      <div class="form-group"><label>Title</label><input type="text" id="apr-title" value="${escapeHtml(st.title)}" oninput="syncAprStudioFields()" placeholder="Enter approval title..." required /></div>
+      <div class="form-group" style="margin-bottom:10px;"><label>Details / Justification</label><textarea id="apr-desc" rows="2" oninput="syncAprStudioFields()" placeholder="Describe details...">${escapeHtml(st.desc)}</textarea></div>
+      <button type="submit" class="btn btn-primary btn-full">Submit Approval Flow</button>
+    </div>
+  `;
 }
 
-function addApprovalFlowStep() {
-  window._approvalFlowSteps = window._approvalFlowSteps || [state.users[0]?.id || ''];
-  window._approvalFlowSteps.push(state.users[0]?.id || '');
-  refreshApprovalFlowCanvas();
+function syncAprStudioFields() {
+  const st = window._aprStudio;
+  if (!st) return;
+  const t = document.getElementById('apr-type');
+  const a = document.getElementById('apr-amount');
+  const ti = document.getElementById('apr-title');
+  const d = document.getElementById('apr-desc');
+  if (t) st.type = t.value;
+  if (a) st.amount = a.value;
+  if (ti) st.title = ti.value;
+  if (d) st.desc = d.value;
+  const canvas = document.getElementById('apr-flow-canvas');
+  if (canvas) canvas.innerHTML = renderApprovalFlowCanvas();
+}
+
+function refreshAprStudio() {
+  const canvas = document.getElementById('apr-flow-canvas');
+  const insp = document.getElementById('apr-node-inspector-wrap');
+  if (canvas) canvas.innerHTML = renderApprovalFlowCanvas();
+  if (insp) insp.innerHTML = renderAprNodeInspector();
+}
+
+function onAprDragStart(e, key) {
+  e.dataTransfer.setData('text/plain', key);
+}
+
+function onAprDragOver(e) {
+  e.preventDefault();
+  e.currentTarget.classList.add('drag-over');
+}
+
+function onAprDragLeave(e) {
+  e.currentTarget.classList.remove('drag-over');
+}
+
+function onAprDrop(e) {
+  e.preventDefault();
+  e.currentTarget.classList.remove('drag-over');
+  const key = e.dataTransfer.getData('text/plain');
+  if (key) applyAprPaletteItem(key);
+}
+
+function applyAprPaletteItem(key) {
+  const st = window._aprStudio;
+  if (!st) return;
+  if (key === 'Approver') {
+    st.steps.push(state.users[0]?.id || '');
+    refreshAprStudio();
+    return;
+  }
+  st.type = key;
+  st.subjectDropped = true;
+  st.selectedNode = 'subject';
+  refreshAprStudio();
+  setTimeout(() => document.getElementById('apr-title')?.focus(), 40);
+}
+
+function clearAprSubjectNode() {
+  if (!window._aprStudio) return;
+  window._aprStudio.subjectDropped = false;
+  window._aprStudio.selectedNode = '';
+  refreshAprStudio();
+}
+
+function selectAprStudioNode(nodeKey) {
+  if (!window._aprStudio) return;
+  window._aprStudio.selectedNode = nodeKey;
+  const canvas = document.getElementById('apr-flow-canvas');
+  if (canvas) canvas.innerHTML = renderApprovalFlowCanvas();
+}
+
+function insertApprovalFlowStep(idx) {
+  const st = window._aprStudio;
+  if (!st) return;
+  const pos = Math.max(0, Math.min(st.steps.length, Number(idx) || 0));
+  st.steps.splice(pos, 0, state.users[0]?.id || '');
+  refreshAprStudio();
 }
 
 function removeApprovalFlowStep(idx) {
-  if (!window._approvalFlowSteps || window._approvalFlowSteps.length <= 1) return;
-  window._approvalFlowSteps.splice(idx, 1);
-  refreshApprovalFlowCanvas();
+  const st = window._aprStudio;
+  if (!st || st.steps.length <= 1) return;
+  st.steps.splice(idx, 1);
+  refreshAprStudio();
 }
 
 function updateApprovalFlowStep(idx, userId) {
-  if (!window._approvalFlowSteps) return;
-  window._approvalFlowSteps[idx] = userId;
+  if (!window._aprStudio) return;
+  window._aprStudio.steps[idx] = userId;
 }
 
 function openNewApprovalModal() {
   const defaultApprover = (state.users.find(u => u.role === 'Admin') || state.users[0] || {}).id || '';
-  window._approvalFlowSteps = [defaultApprover];
+  window._aprStudio = {
+    subjectDropped: false,
+    type: 'Expense',
+    amount: '0',
+    title: '',
+    desc: '',
+    steps: [defaultApprover],
+    selectedNode: ''
+  };
   openModal('Create & Submit Approval Flow', `
     <form onsubmit="submitNewApproval(event)">
-      <div style="font-size:12px;font-weight:700;color:#475569;margin-bottom:6px;">Approval Workflow (Click + to add approver steps)</div>
-      <div id="apr-flow-canvas" class="n8n-flow-canvas">
-        ${renderApprovalFlowCanvas()}
-      </div>
-      <div class="form-row">
-        <div class="form-group">
-          <label>Type</label>
-          <select id="apr-type" onchange="refreshApprovalFlowCanvas()"><option>Expense</option><option>Purchase</option><option>Discount</option><option>Leave / OT</option><option>Stock Adjustment</option></select>
+      <div class="n8n-studio">
+        <div id="apr-flow-canvas" class="n8n-flow-canvas" style="margin-bottom:0;" ondragover="event.preventDefault()" ondrop="onAprDrop(event)">
+          ${renderApprovalFlowCanvas()}
         </div>
-        <div class="form-group"><label>Amount ($)</label><input type="number" step="0.01" id="apr-amount" value="0" oninput="refreshApprovalFlowCanvas()" /></div>
+        <div class="n8n-palette">
+          <div style="font-size:11.5px;font-weight:700;color:#475569;text-transform:uppercase;letter-spacing:0.4px;width:100%;">Subjects (Drag or Tap)</div>
+          ${APPROVAL_SUBJECTS.map(s => `
+            <div class="n8n-palette-item" draggable="true" ondragstart="onAprDragStart(event, '${s.key}')" onclick="applyAprPaletteItem('${s.key}')">
+              <span style="width:26px;height:26px;border-radius:7px;background:${s.bg};color:${s.color};display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;">${s.icon}</span>
+              <span>${escapeHtml(s.label)}</span>
+            </div>
+          `).join('')}
+        </div>
       </div>
-      <div class="form-group"><label>Title</label><input type="text" id="apr-title" placeholder="Enter approval title..." required /></div>
-      <div class="form-group"><label>Details / Justification</label><textarea id="apr-desc" rows="2" placeholder="Describe details..."></textarea></div>
-      <button type="submit" class="btn btn-primary btn-full">Submit Approval Flow</button>
+      <div id="apr-node-inspector-wrap">
+        ${renderAprNodeInspector()}
+      </div>
     </form>
   `, true);
 }
 
 async function submitNewApproval(e) {
   e.preventDefault();
-  const steps = window._approvalFlowSteps && window._approvalFlowSteps.length
-    ? window._approvalFlowSteps
-    : [state.users[0]?.id || ''];
-  const aid = steps[0];
+  const st = window._aprStudio;
+  if (!st || !st.subjectDropped) {
+    return showToast('Please drop or select a Subject node first.', 'error');
+  }
+  const aid = st.steps[0];
   const approver = state.users.find(u => u.id === aid);
-  let desc = document.getElementById('apr-desc').value.trim();
-  if (steps.length > 1) {
-    const stepNames = steps.map((id, i) => {
+  let desc = (st.desc || '').trim();
+  if (st.steps.length > 1) {
+    const stepNames = st.steps.map((id, i) => {
       const u = state.users.find(x => x.id === id);
       return `${i + 1}. ${u ? u.name : 'Approver'}`;
     }).join(' → ');
@@ -3818,9 +3945,9 @@ async function submitNewApproval(e) {
   }
   const res = await apiRequest('createApproval', {
     companyId: state.user.companyId,
-    type: document.getElementById('apr-type').value,
-    title: document.getElementById('apr-title').value,
-    amount: document.getElementById('apr-amount').value,
+    type: st.type,
+    title: st.title,
+    amount: st.amount,
     description: desc,
     requesterId: state.user.id,
     requesterName: state.user.name,
