@@ -1048,14 +1048,19 @@ function checkInOut(data) {
     if (s === today) return true;
     try { return Utilities.formatDate(new Date(val), tz, 'yyyy-MM-dd') === today; } catch (e) { return false; }
   };
-  let rec = null;
+  let openTodayRec = null;
+  let anyOpenRec = null;
   for (var i = rows.length - 1; i >= 0; i--) {
     var r = rows[i];
-    if (r.companyId === data.companyId && r.userId === data.userId && isSameDay(r.date) && !r.checkOutTime) {
-      rec = r;
-      break;
+    if (String(r.companyId) === String(data.companyId) && String(r.userId) === String(data.userId) && r.checkInTime && !r.checkOutTime) {
+      if (!anyOpenRec) anyOpenRec = r;
+      if (isSameDay(r.date) || isSameDay(r.checkInTime)) {
+        openTodayRec = r;
+        break;
+      }
     }
   }
+  let rec = data.mode === 'OUT' ? (openTodayRec || anyOpenRec) : openTodayRec;
 
   if (data.mode === 'IN') {
     if (rec && rec.checkInTime && !rec.checkOutTime) {
