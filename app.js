@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.36.0';
-const APP_UPDATED_AT = '2026-12-28 13:48';
+const APP_VERSION = 'v1.37.0';
+const APP_UPDATED_AT = '2026-12-28 13:58';
 
 if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
   window.addEventListener('load', () => {
@@ -3690,39 +3690,138 @@ function renderApprovals() {
 
 function setApprovalFilter(f) { state.approvalFilter = f; renderCurrentPage(); }
 
+function renderApprovalFlowCanvas() {
+  const steps = window._approvalFlowSteps || [state.users[0]?.id || ''];
+  const typeEl = document.getElementById('apr-type');
+  const amtEl = document.getElementById('apr-amount');
+  const curType = typeEl ? typeEl.value : 'Expense';
+  const curAmt = amtEl ? Number(amtEl.value || 0).toFixed(2) : '0.00';
+
+  const arrowSvg = `<div class="n8n-conn"><svg width="34" height="20" viewBox="0 0 34 20"><circle cx="3" cy="10" r="2.5" fill="#94a3b8"/><line x1="5" y1="10" x2="27" y2="10" stroke="#94a3b8" stroke-width="1.8"/><polygon points="26,6 33,10 26,14" fill="#94a3b8"/></svg></div>`;
+
+  return `
+    <div class="n8n-flow-row">
+      <div class="n8n-node active-step">
+        <div class="n8n-node-icon" style="background:#dcfce7;color:#16a34a;">📅</div>
+        <div class="n8n-node-title">Submit Request</div>
+        <div class="n8n-node-sub">${escapeHtml(curType)} • $${curAmt}</div>
+      </div>
+
+      ${steps.map((uid, idx) => `
+        ${arrowSvg}
+        <div class="n8n-node active-step">
+          ${steps.length > 1 ? `<button type="button" class="n8n-node-remove" onclick="removeApprovalFlowStep(${idx})" title="Remove Step">×</button>` : ''}
+          <div class="n8n-node-icon" style="background:#dbeafe;color:#2563eb;">👤</div>
+          <div class="n8n-node-title">Approver ${idx + 1}</div>
+          <select class="n8n-node-select" onchange="updateApprovalFlowStep(${idx}, this.value)">
+            ${state.users.map(u => `<option value="${u.id}" ${u.id === uid ? 'selected' : ''}>${escapeHtml(u.name)} (${escapeHtml(u.role)})</option>`).join('')}
+          </select>
+        </div>
+      `).join('')}
+
+      ${arrowSvg}
+      <button type="button" class="n8n-add-btn" onclick="addApprovalFlowStep()" title="Add Approver Step">+</button>
+      ${arrowSvg}
+
+      <div class="n8n-node">
+        <div class="n8n-node-icon" style="background:#fef3c7;color:#d97706;">🔀</div>
+        <div class="n8n-node-title">IF Decision</div>
+        <div class="n8n-node-sub">Approve / Reject</div>
+      </div>
+
+      <div class="n8n-conn" style="width:28px;">
+        <svg width="28" height="72" viewBox="0 0 28 72">
+          <path d="M 0 36 C 14 36, 12 14, 28 14" fill="none" stroke="#16a34a" stroke-width="1.8"/>
+          <path d="M 0 36 C 14 36, 12 58, 28 58" fill="none" stroke="#dc2626" stroke-width="1.8"/>
+        </svg>
+      </div>
+
+      <div class="n8n-branches">
+        <div class="n8n-branch-row">
+          <span class="n8n-branch-tag" style="background:#dcfce7;color:#15803d;">true</span>
+          <div class="n8n-node" style="width:112px;padding:7px 6px;border-color:#86efac;">
+            <div class="n8n-node-icon" style="width:28px;height:28px;font-size:14px;background:#dcfce7;color:#16a34a;margin-bottom:3px;">✅</div>
+            <div class="n8n-node-title" style="font-size:11px;">Approved</div>
+          </div>
+        </div>
+        <div class="n8n-branch-row">
+          <span class="n8n-branch-tag" style="background:#fee2e2;color:#b91c1c;">false</span>
+          <div class="n8n-node" style="width:112px;padding:7px 6px;border-color:#fca5a5;">
+            <div class="n8n-node-icon" style="width:28px;height:28px;font-size:14px;background:#fee2e2;color:#dc2626;margin-bottom:3px;">❌</div>
+            <div class="n8n-node-title" style="font-size:11px;">Rejected</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function refreshApprovalFlowCanvas() {
+  const el = document.getElementById('apr-flow-canvas');
+  if (el) el.innerHTML = renderApprovalFlowCanvas();
+}
+
+function addApprovalFlowStep() {
+  window._approvalFlowSteps = window._approvalFlowSteps || [state.users[0]?.id || ''];
+  window._approvalFlowSteps.push(state.users[0]?.id || '');
+  refreshApprovalFlowCanvas();
+}
+
+function removeApprovalFlowStep(idx) {
+  if (!window._approvalFlowSteps || window._approvalFlowSteps.length <= 1) return;
+  window._approvalFlowSteps.splice(idx, 1);
+  refreshApprovalFlowCanvas();
+}
+
+function updateApprovalFlowStep(idx, userId) {
+  if (!window._approvalFlowSteps) return;
+  window._approvalFlowSteps[idx] = userId;
+}
+
 function openNewApprovalModal() {
-  openModal('Create & Submit Approval', `
+  const defaultApprover = (state.users.find(u => u.role === 'Admin') || state.users[0] || {}).id || '';
+  window._approvalFlowSteps = [defaultApprover];
+  openModal('Create & Submit Approval Flow', `
     <form onsubmit="submitNewApproval(event)">
+      <div style="font-size:12px;font-weight:700;color:#475569;margin-bottom:6px;">Approval Workflow (Click + to add approver steps)</div>
+      <div id="apr-flow-canvas" class="n8n-flow-canvas">
+        ${renderApprovalFlowCanvas()}
+      </div>
       <div class="form-row">
         <div class="form-group">
           <label>Type</label>
-          <select id="apr-type"><option>Expense</option><option>Purchase</option><option>Discount</option><option>Leave / OT</option><option>Stock Adjustment</option></select>
+          <select id="apr-type" onchange="refreshApprovalFlowCanvas()"><option>Expense</option><option>Purchase</option><option>Discount</option><option>Leave / OT</option><option>Stock Adjustment</option></select>
         </div>
-        <div class="form-group"><label>Amount ($)</label><input type="number" step="0.01" id="apr-amount" value="0" /></div>
+        <div class="form-group"><label>Amount ($)</label><input type="number" step="0.01" id="apr-amount" value="0" oninput="refreshApprovalFlowCanvas()" /></div>
       </div>
-      <div class="form-group"><label>Title</label><input type="text" id="apr-title" required /></div>
-      <div class="form-group"><label>Details / Justification</label><textarea id="apr-desc" rows="3"></textarea></div>
-      <div class="form-group">
-        <label>Approver</label>
-        <select id="apr-approver">
-          ${state.users.map(u => `<option value="${u.id}">${escapeHtml(u.name)} (${escapeHtml(u.role)})</option>`).join('')}
-        </select>
-      </div>
-      <button type="submit" class="btn btn-primary btn-full">Submit Approval Request</button>
+      <div class="form-group"><label>Title</label><input type="text" id="apr-title" placeholder="Enter approval title..." required /></div>
+      <div class="form-group"><label>Details / Justification</label><textarea id="apr-desc" rows="2" placeholder="Describe details..."></textarea></div>
+      <button type="submit" class="btn btn-primary btn-full">Submit Approval Flow</button>
     </form>
-  `);
+  `, true);
 }
 
 async function submitNewApproval(e) {
   e.preventDefault();
-  const aid = document.getElementById('apr-approver').value;
+  const steps = window._approvalFlowSteps && window._approvalFlowSteps.length
+    ? window._approvalFlowSteps
+    : [state.users[0]?.id || ''];
+  const aid = steps[0];
   const approver = state.users.find(u => u.id === aid);
+  let desc = document.getElementById('apr-desc').value.trim();
+  if (steps.length > 1) {
+    const stepNames = steps.map((id, i) => {
+      const u = state.users.find(x => x.id === id);
+      return `${i + 1}. ${u ? u.name : 'Approver'}`;
+    }).join(' → ');
+    desc = (desc ? desc + '\n' : '') + `[Flow: ${stepNames}]`;
+  }
   const res = await apiRequest('createApproval', {
     companyId: state.user.companyId,
     type: document.getElementById('apr-type').value,
     title: document.getElementById('apr-title').value,
     amount: document.getElementById('apr-amount').value,
-    description: document.getElementById('apr-desc').value,
+    description: desc,
     requesterId: state.user.id,
     requesterName: state.user.name,
     approverId: aid,
@@ -3733,7 +3832,7 @@ async function submitNewApproval(e) {
     closeModal();
     updateBadges();
     renderCurrentPage();
-    showToast('Approval submitted!', 'success');
+    showToast('Approval flow submitted!', 'success');
   }
 }
 
