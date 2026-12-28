@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.67.0';
-const APP_UPDATED_AT = '2026-12-28 22:47';
+const APP_VERSION = 'v1.68.0';
+const APP_UPDATED_AT = '2026-12-28 22:55';
 
 const IMAGE_UPLOAD_MAX_DIM = 1200;
 const IMAGE_UPLOAD_QUALITY = 0.82;
@@ -4046,6 +4046,7 @@ function renderApprovalFlowCanvas() {
       const aprIdx = st.nodes.filter(x => x.kind === 'approver').findIndex(x => x.id === n.id);
       const totalApr = st.nodes.filter(x => x.kind === 'approver').length;
       const boxTitle = n.label !== undefined && n.label !== '' ? n.label : `Approver ${aprIdx + 1}`;
+      const inpW = Math.max(110, (String(boxTitle).length + 2) * 7.5);
       return `
         <div id="apr-node-${n.id}" class="n8n-node ${st.selectedNode === n.id ? 'active-step' : ''}" style="left:${n.x}px;top:${n.y}px;"
           onmousedown="startAprNodeDrag(event, '${n.id}')" ontouchstart="startAprNodeDrag(event, '${n.id}')" onclick="event.stopPropagation();selectAprStudioNode('${n.id}')">
@@ -4055,8 +4056,8 @@ function renderApprovalFlowCanvas() {
           <div class="n8n-node-icon" style="background:#dbeafe;color:#2563eb;">👤</div>
           <input type="text" value="${escapeHtml(boxTitle)}" placeholder="Custom title..."
             onmousedown="event.stopPropagation()" ontouchstart="event.stopPropagation()" onclick="event.stopPropagation()"
-            oninput="updateAprCustomLabel('${n.id}', this.value)"
-            style="width:100%;font-size:12px;font-weight:700;text-align:center;border:1px solid transparent;border-radius:6px;padding:2px 4px;margin-bottom:4px;background:transparent;color:#0f172a;"
+            oninput="updateAprCustomLabel('${n.id}', this.value, this)"
+            style="width:${inpW}px;min-width:110px;max-width:316px;display:block;margin:0 auto 4px;font-size:12px;font-weight:700;text-align:center;border:1px solid transparent;border-radius:6px;padding:2px 4px;background:transparent;color:#0f172a;"
             onfocus="this.style.borderColor='#93c5fd';this.style.background='#f8fafc';" onblur="this.style.borderColor='transparent';this.style.background='transparent';" />
           <select class="n8n-node-select" onmousedown="event.stopPropagation()" ontouchstart="event.stopPropagation()" onclick="event.stopPropagation()" onchange="updateAprNodeUser('${n.id}', this.value)">
             ${state.users.map(u => `<option value="${u.id}" ${u.id === n.userId ? 'selected' : ''}>${escapeHtml(u.name)} (${escapeHtml(u.role)})</option>`).join('')}
@@ -4065,6 +4066,8 @@ function renderApprovalFlowCanvas() {
       `;
     }
     if (n.kind === 'custom') {
+      const boxTitle = n.label || 'Custom Task';
+      const inpW = Math.max(110, (String(boxTitle).length + 2) * 7.5);
       return `
         <div id="apr-node-${n.id}" class="n8n-node ${st.selectedNode === n.id ? 'active-step' : ''}" style="left:${n.x}px;top:${n.y}px;border-color:#c7d2fe;"
           onmousedown="startAprNodeDrag(event, '${n.id}')" ontouchstart="startAprNodeDrag(event, '${n.id}')" onclick="event.stopPropagation();selectAprStudioNode('${n.id}')">
@@ -4072,10 +4075,10 @@ function renderApprovalFlowCanvas() {
           <button type="button" class="n8n-node-dup" onmousedown="event.stopPropagation()" onclick="event.stopPropagation();duplicateAprNode('${n.id}')" title="Duplicate">${dupIcon}</button>
           <button type="button" class="n8n-node-remove" onmousedown="event.stopPropagation()" onclick="event.stopPropagation();removeAprNodeById('${n.id}')" title="Remove">×</button>
           <div class="n8n-node-icon" style="background:#eef2ff;color:#4f46e5;">📌</div>
-          <input type="text" value="${escapeHtml(n.label || 'Custom Task')}" placeholder="Subject / Task..."
+          <input type="text" value="${escapeHtml(boxTitle)}" placeholder="Subject / Task..."
             onmousedown="event.stopPropagation()" ontouchstart="event.stopPropagation()" onclick="event.stopPropagation()"
-            oninput="updateAprCustomLabel('${n.id}', this.value)"
-            style="width:100%;font-size:11.5px;font-weight:700;text-align:center;border:1px solid var(--border);border-radius:6px;padding:2px 5px;margin-bottom:4px;background:#f8fafc;color:#0f172a;" />
+            oninput="updateAprCustomLabel('${n.id}', this.value, this)"
+            style="width:${inpW}px;min-width:110px;max-width:316px;display:block;margin:0 auto 4px;font-size:11.5px;font-weight:700;text-align:center;border:1px solid var(--border);border-radius:6px;padding:2px 5px;background:#f8fafc;color:#0f172a;" />
           <select class="n8n-node-select" onmousedown="event.stopPropagation()" ontouchstart="event.stopPropagation()" onclick="event.stopPropagation()" onchange="updateAprNodeUser('${n.id}', this.value)">
             ${state.users.map(u => `<option value="${u.id}" ${u.id === n.userId ? 'selected' : ''}>${escapeHtml(u.name)} (${escapeHtml(u.role)})</option>`).join('')}
           </select>
@@ -4083,46 +4086,52 @@ function renderApprovalFlowCanvas() {
       `;
     }
     if (n.kind === 'if') {
+      const boxTitle = n.label || 'IF Decision';
+      const inpW = Math.max(110, (String(boxTitle).length + 2) * 7.5);
       return `
         <div id="apr-node-${n.id}" class="n8n-node ${st.selectedNode === n.id ? 'active-step' : ''}" style="left:${n.x}px;top:${n.y}px;"
           onmousedown="startAprNodeDrag(event, '${n.id}')" ontouchstart="startAprNodeDrag(event, '${n.id}')" onclick="event.stopPropagation();selectAprStudioNode('${n.id}')">
           ${fourPlusPorts(n.id)}
           <button type="button" class="n8n-node-dup" onmousedown="event.stopPropagation()" onclick="event.stopPropagation();duplicateAprNode('${n.id}')" title="Duplicate">${dupIcon}</button>
           <div class="n8n-node-icon" style="background:#fef3c7;color:#d97706;">🔀</div>
-          <input type="text" value="${escapeHtml(n.label || 'IF Decision')}" placeholder="Title..."
+          <input type="text" value="${escapeHtml(boxTitle)}" placeholder="Title..."
             onmousedown="event.stopPropagation()" ontouchstart="event.stopPropagation()" onclick="event.stopPropagation()"
-            oninput="updateAprCustomLabel('${n.id}', this.value)"
-            style="width:100%;font-size:12px;font-weight:700;text-align:center;border:1px solid transparent;border-radius:6px;padding:2px 4px;background:transparent;color:#0f172a;"
+            oninput="updateAprCustomLabel('${n.id}', this.value, this)"
+            style="width:${inpW}px;min-width:110px;max-width:316px;display:block;margin:0 auto;font-size:12px;font-weight:700;text-align:center;border:1px solid transparent;border-radius:6px;padding:2px 4px;background:transparent;color:#0f172a;"
             onfocus="this.style.borderColor='#fcd34d';this.style.background='#fffbeb';" onblur="this.style.borderColor='transparent';this.style.background='transparent';" />
           <div class="n8n-node-sub">Approve / Reject</div>
         </div>
       `;
     }
     if (n.kind === 'approved') {
+      const boxTitle = n.label || 'Approved';
+      const inpW = Math.max(96, (String(boxTitle).length + 2) * 7.2);
       return `
-        <div id="apr-node-${n.id}" class="n8n-node ${st.selectedNode === n.id ? 'active-step' : ''}" style="left:${n.x}px;top:${n.y}px;width:112px;padding:8px 6px;border-color:#86efac;"
+        <div id="apr-node-${n.id}" class="n8n-node ${st.selectedNode === n.id ? 'active-step' : ''}" style="left:${n.x}px;top:${n.y}px;min-width:112px;padding:8px 6px;border-color:#86efac;"
           onmousedown="startAprNodeDrag(event, '${n.id}')" ontouchstart="startAprNodeDrag(event, '${n.id}')" onclick="event.stopPropagation();selectAprStudioNode('${n.id}')">
           ${fourPlusPorts(n.id)}
           <button type="button" class="n8n-node-dup" onmousedown="event.stopPropagation()" onclick="event.stopPropagation();duplicateAprNode('${n.id}')" title="Duplicate">${dupIcon}</button>
           <div class="n8n-node-icon" style="width:28px;height:28px;font-size:14px;background:#dcfce7;color:#16a34a;margin-bottom:4px;">✅</div>
-          <input type="text" value="${escapeHtml(n.label || 'Approved')}" placeholder="Title..."
+          <input type="text" value="${escapeHtml(boxTitle)}" placeholder="Title..."
             onmousedown="event.stopPropagation()" ontouchstart="event.stopPropagation()" onclick="event.stopPropagation()"
-            oninput="updateAprCustomLabel('${n.id}', this.value)"
-            style="width:100%;font-size:11.5px;font-weight:700;text-align:center;border:1px solid transparent;border-radius:6px;padding:1px 3px;background:transparent;color:#0f172a;"
+            oninput="updateAprCustomLabel('${n.id}', this.value, this)"
+            style="width:${inpW}px;min-width:96px;max-width:316px;display:block;margin:0 auto;font-size:11.5px;font-weight:700;text-align:center;border:1px solid transparent;border-radius:6px;padding:1px 3px;background:transparent;color:#0f172a;"
             onfocus="this.style.borderColor='#86efac';this.style.background='#f0fdf4';" onblur="this.style.borderColor='transparent';this.style.background='transparent';" />
         </div>
       `;
     }
+    const rejTitle = n.label || 'Rejected';
+    const rejW = Math.max(96, (String(rejTitle).length + 2) * 7.2);
     return `
-      <div id="apr-node-${n.id}" class="n8n-node ${st.selectedNode === n.id ? 'active-step' : ''}" style="left:${n.x}px;top:${n.y}px;width:112px;padding:8px 6px;border-color:#fca5a5;"
+      <div id="apr-node-${n.id}" class="n8n-node ${st.selectedNode === n.id ? 'active-step' : ''}" style="left:${n.x}px;top:${n.y}px;min-width:112px;padding:8px 6px;border-color:#fca5a5;"
         onmousedown="startAprNodeDrag(event, '${n.id}')" ontouchstart="startAprNodeDrag(event, '${n.id}')" onclick="event.stopPropagation();selectAprStudioNode('${n.id}')">
         ${fourPlusPorts(n.id)}
         <button type="button" class="n8n-node-dup" onmousedown="event.stopPropagation()" onclick="event.stopPropagation();duplicateAprNode('${n.id}')" title="Duplicate">${dupIcon}</button>
         <div class="n8n-node-icon" style="width:28px;height:28px;font-size:14px;background:#fee2e2;color:#dc2626;margin-bottom:4px;">❌</div>
-        <input type="text" value="${escapeHtml(n.label || 'Rejected')}" placeholder="Title..."
+        <input type="text" value="${escapeHtml(rejTitle)}" placeholder="Title..."
           onmousedown="event.stopPropagation()" ontouchstart="event.stopPropagation()" onclick="event.stopPropagation()"
-          oninput="updateAprCustomLabel('${n.id}', this.value)"
-          style="width:100%;font-size:11.5px;font-weight:700;text-align:center;border:1px solid transparent;border-radius:6px;padding:1px 3px;background:transparent;color:#0f172a;"
+          oninput="updateAprCustomLabel('${n.id}', this.value, this)"
+          style="width:${rejW}px;min-width:96px;max-width:316px;display:block;margin:0 auto;font-size:11.5px;font-weight:700;text-align:center;border:1px solid transparent;border-radius:6px;padding:1px 3px;background:transparent;color:#0f172a;"
           onfocus="this.style.borderColor='#fca5a5';this.style.background='#fef2f2';" onblur="this.style.borderColor='transparent';this.style.background='transparent';" />
       </div>
     `;
@@ -4328,11 +4337,17 @@ function updateAprNodeUser(nodeId, userId) {
   if (node) node.userId = userId;
 }
 
-function updateAprCustomLabel(nodeId, val) {
+function updateAprCustomLabel(nodeId, val, inpEl = null) {
   const st = window._aprStudio;
   if (!st) return;
   const node = st.nodes.find(n => n.id === nodeId);
   if (node) node.label = val;
+  if (inpEl) {
+    const minW = (node && (node.kind === 'approved' || node.kind === 'rejected')) ? 96 : 110;
+    const w = Math.min(316, Math.max(minW, (String(val || '').length + 2) * 7.5));
+    inpEl.style.width = w + 'px';
+    renderAprEdgesSvg();
+  }
 }
 
 function renderAprNodeInspector() {

@@ -334,7 +334,9 @@ tr:hover td { background: #fafbfd; }
   z-index: 1;
 }
 .n8n-node {
-  width: 128px;
+  min-width: 128px;
+  width: max-content;
+  max-width: 340px;
   background: #ffffff;
   border: 1.5px solid #cbd5e1;
   border-radius: 14px;
