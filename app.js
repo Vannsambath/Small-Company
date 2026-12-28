@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.50.0';
-const APP_UPDATED_AT = '2026-12-28 15:56';
+const APP_VERSION = 'v1.51.0';
+const APP_UPDATED_AT = '2026-12-28 16:55';
 
 if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
   window.addEventListener('load', () => {
@@ -4515,37 +4515,22 @@ function renderApprovalFilesPreview() {
   if (!box) return;
   const files = window._aprPendingFiles || [];
   if (files.length === 0) {
-    box.innerHTML = '<div class="muted" style="font-size:12px;">No files attached (unlimited files • first 10 images show preview).</div>';
+    box.innerHTML = '<div class="muted" style="font-size:12px;">No files attached.</div>';
     return;
   }
-  let imgCount = 0;
   box.innerHTML = `
     <div class="flex" style="gap:8px;flex-wrap:wrap;margin-top:6px;">
-      ${files.map((f, i) => {
-        if (f.isImage) {
-          imgCount++;
-          if (imgCount <= 10) {
-            return `
-              <div style="position:relative;width:58px;height:58px;">
-                <img src="${f.dataUrl}" onclick="openMediaFullModal('image','${f.dataUrl}')" style="width:58px;height:58px;object-fit:cover;border-radius:8px;border:1px solid var(--border);cursor:pointer;" title="${escapeHtml(f.name)}" />
-                <button type="button" onclick="removeApprovalPendingFile(${i})" style="position:absolute;top:-6px;right:-6px;width:18px;height:18px;border-radius:50%;border:none;background:#dc2626;color:#fff;font-size:11px;cursor:pointer;line-height:1;">×</button>
-              </div>
-            `;
-          }
-          return `
-            <div style="display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:8px;background:var(--surface-alt);border:1px solid var(--border);font-size:12.5px;">
-              <span onclick="openMediaFullModal('image','${f.dataUrl}')" style="cursor:pointer;font-weight:600;color:#2563eb;">🖼️ ${escapeHtml(f.name)}</span>
-              <button type="button" onclick="removeApprovalPendingFile(${i})" style="border:none;background:transparent;color:#dc2626;font-weight:700;cursor:pointer;">×</button>
-            </div>
-          `;
-        }
-        return `
-          <div style="display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:8px;background:var(--surface-alt);border:1px solid var(--border);font-size:12.5px;">
-            <span onclick="openApprovalFilePopup(${i})" style="cursor:pointer;font-weight:600;color:#2563eb;">📎 ${escapeHtml(f.name)}</span>
-            <button type="button" onclick="removeApprovalPendingFile(${i})" style="border:none;background:transparent;color:#dc2626;font-weight:700;cursor:pointer;">×</button>
-          </div>
-        `;
-      }).join('')}
+      ${files.map((f, i) => f.isImage ? `
+        <div style="position:relative;width:58px;height:58px;">
+          <img src="${f.dataUrl}" onclick="openMediaFullModal('image','${f.dataUrl}')" style="width:58px;height:58px;object-fit:cover;border-radius:8px;border:1px solid var(--border);cursor:pointer;" title="${escapeHtml(f.name)}" />
+          <button type="button" onclick="removeApprovalPendingFile(${i})" style="position:absolute;top:-6px;right:-6px;width:18px;height:18px;border-radius:50%;border:none;background:#dc2626;color:#fff;font-size:11px;cursor:pointer;line-height:1;">×</button>
+        </div>
+      ` : `
+        <div style="display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:8px;background:var(--surface-alt);border:1px solid var(--border);font-size:12.5px;">
+          <span onclick="openApprovalFilePopup(${i})" style="cursor:pointer;font-weight:600;color:#2563eb;">📎 ${escapeHtml(f.name)}</span>
+          <button type="button" onclick="removeApprovalPendingFile(${i})" style="border:none;background:transparent;color:#dc2626;font-weight:700;cursor:pointer;">×</button>
+        </div>
+      `).join('')}
     </div>
   `;
 }
