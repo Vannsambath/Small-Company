@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.52.0';
-const APP_UPDATED_AT = '2026-12-28 17:04';
+const APP_VERSION = 'v1.53.0';
+const APP_UPDATED_AT = '2026-12-28 21:00';
 
 if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
   window.addEventListener('load', () => {
@@ -3675,20 +3675,28 @@ function renderApprovals() {
             <tr><th>Type</th><th>Title &amp; Details</th><th>Amount</th><th>Requester</th><th>Approver</th><th>Status</th></tr>
           </thead>
           <tbody>
-            ${list.length === 0 ? '<tr><td colspan="6" class="muted">No approvals in this view.</td></tr>' : list.map(a => `
-              <tr>
+            ${list.length === 0 ? '<tr><td colspan="6" class="muted">No approvals in this view.</td></tr>' : list.map(a => {
+              const raw = String(a.description || '');
+              const markerIdx = raw.indexOf('\n__APR_FILES__:');
+              const textOnly = (markerIdx >= 0 ? raw.slice(0, markerIdx) : raw).replace(/\s+/g, ' ').trim();
+              let fileCount = 0;
+              if (markerIdx >= 0) {
+                try { fileCount = JSON.parse(raw.slice(markerIdx + '\n__APR_FILES__:'.length)).length; } catch (e) {}
+              }
+              return `
+              <tr onclick="openApprovalDetailModal('${a.id}')" style="cursor:pointer;" title="Click to view full details">
                 <td><span class="badge badge-purple">${escapeHtml(a.type)}</span></td>
-                <td>
+                <td style="max-width:340px;">
                   <strong>${escapeHtml(a.title)}</strong>
-                  ${renderApprovalDescription(a.description)}
-                  ${a.comment ? `<div class="muted">Note: ${escapeHtml(a.comment)}</div>` : ''}
+                  <div class="muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(textOnly || 'No details')}</div>
+                  ${fileCount > 0 ? `<span class="badge badge-blue" style="margin-top:4px;font-size:11px;">📎 ${fileCount} attachment${fileCount > 1 ? 's' : ''}</span>` : ''}
                 </td>
                 <td><strong>${formatMoney(a.amount)}</strong></td>
                 <td>${escapeHtml(a.requesterName)}</td>
                 <td>${escapeHtml(a.approverName)}</td>
                 <td><span class="badge ${a.status === 'Approved' ? 'badge-green' : a.status === 'Rejected' ? 'badge-red' : 'badge-yellow'}">${escapeHtml(a.status)}</span></td>
               </tr>
-            `).join('')}
+            `; }).join('')}
           </tbody>
         </table>
       </div>
@@ -4450,6 +4458,38 @@ function onAprCanvasBlankClick(e) {
   if (!e.target.closest('.n8n-node, .n8n-drop-zone')) {
     selectAprStudioNode('');
   }
+}
+
+function openApprovalDetailModal(approvalId) {
+  const a = state.approvals.find(x => x.id === approvalId);
+  if (!a) return;
+  openModal(`${a.type} — ${a.title}`, `
+    <div style="display:flex;flex-direction:column;gap:12px;">
+      <div class="flex-between" style="flex-wrap:wrap;gap:8px;padding-bottom:10px;border-bottom:1px solid var(--border);">
+        <div class="flex" style="gap:8px;">
+          <span class="badge badge-purple">${escapeHtml(a.type)}</span>
+          <span class="badge ${a.status === 'Approved' ? 'badge-green' : a.status === 'Rejected' ? 'badge-red' : 'badge-yellow'}">${escapeHtml(a.status)}</span>
+        </div>
+        <strong style="font-size:16px;color:var(--primary);">${formatMoney(a.amount)}</strong>
+      </div>
+      <div class="form-row" style="gap:10px;background:var(--surface-alt);padding:10px 12px;border-radius:10px;border:1px solid var(--border);">
+        <div><span class="muted" style="font-size:11.5px;">Requester</span><div><strong>${escapeHtml(a.requesterName)}</strong></div></div>
+        <div><span class="muted" style="font-size:11.5px;">Approver</span><div><strong>${escapeHtml(a.approverName)}</strong></div></div>
+        <div><span class="muted" style="font-size:11.5px;">Submitted</span><div><strong>${formatTime(a.createdAt)}</strong></div></div>
+      </div>
+      <div>
+        <div style="font-size:12px;font-weight:700;color:#475569;margin-bottom:4px;">Details &amp; Attachments</div>
+        <div style="background:var(--surface-alt);padding:12px;border-radius:10px;border:1px solid var(--border);">
+          ${renderApprovalDescription(a.description)}
+        </div>
+      </div>
+      ${a.comment ? `
+        <div style="background:#fef3c7;border:1px solid #fde68a;padding:10px 12px;border-radius:10px;">
+          <strong style="font-size:12px;">Approver Note:</strong> ${escapeHtml(a.comment)}
+        </div>
+      ` : ''}
+    </div>
+  `, true);
 }
 
 function renderApprovalDescription(rawDesc) {
