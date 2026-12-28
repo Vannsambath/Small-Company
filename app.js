@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.39.0';
-const APP_UPDATED_AT = '2026-12-28 14:12';
+const APP_VERSION = 'v1.41.0';
+const APP_UPDATED_AT = '2026-12-28 14:22';
 
 if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
   window.addEventListener('load', () => {
@@ -3690,7 +3690,7 @@ function renderApprovals() {
 
 function setApprovalFilter(f) { state.approvalFilter = f; renderCurrentPage(); }
 
-const APPROVAL_SUBJECTS = [
+const DEFAULT_APPROVAL_SUBJECTS = [
   { key: 'Expense', icon: '💰', bg: '#dcfce7', color: '#16a34a', label: 'Expense' },
   { key: 'Purchase', icon: '🛒', bg: '#e0f2fe', color: '#0284c7', label: 'Purchase' },
   { key: 'Discount', icon: '🏷️', bg: '#fef3c7', color: '#d97706', label: 'Discount' },
@@ -3699,80 +3699,346 @@ const APPROVAL_SUBJECTS = [
   { key: 'Approver', icon: '👤', bg: '#dbeafe', color: '#2563eb', label: 'Approver Step' }
 ];
 
+function getApprovalSubjects() {
+  const cid = state.user ? (state.user.companyId || 'default') : 'default';
+  try {
+    const raw = localStorage.getItem('sc_approval_subjects_' + cid);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch (e) {}
+  return DEFAULT_APPROVAL_SUBJECTS.map(s => ({ ...s }));
+}
+
+function saveApprovalSubjects(list) {
+  const cid = state.user ? (state.user.companyId || 'default') : 'default';
+  try { localStorage.setItem('sc_approval_subjects_' + cid, JSON.stringify(list)); } catch (e) {}
+}
+
+function renderApprovalPaletteHtml() {
+  const list = getApprovalSubjects();
+  const penSvg = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>`;
+  const trashSvg = `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>`;
+  return `
+    <div style="font-size:11.5px;font-weight:700;color:#475569;text-transform:uppercase;letter-spacing:0.4px;width:100%;">Subjects (Drag or Tap)</div>
+    ${list.map((s, idx) => `
+      <div class="n8n-palette-item" draggable="true" ondragstart="onAprDragStart(event, '${escapeHtml(s.key)}')" onclick="applyAprPaletteItem('${escapeHtml(s.key)}')">
+        <span class="flex" style="gap:7px;min-width:0;flex:1;">
+          <span style="width:25px;height:25px;border-radius:7px;background:${s.bg};color:${s.color};display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;">${s.icon}</span>
+          <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(s.label)}</span>
+        </span>
+        <span class="n8n-palette-actions">
+          <button type="button" class="n8n-pal-btn" onclick="event.stopPropagation();editApprovalSubject(${idx})" title="Edit Subject">${penSvg}</button>
+          <button type="button" class="n8n-pal-btn del" onclick="event.stopPropagation();deleteApprovalSubject(${idx})" title="Delete Subject">${trashSvg}</button>
+        </span>
+      </div>
+    `).join('')}
+    <button type="button" class="btn btn-secondary btn-sm" style="width:100%;margin-top:4px;border-style:dashed;font-weight:700;color:#2563eb;" onclick="createApprovalSubject()">
+      + Create Subject
+    </button>
+  `;
+}
+
+function refreshApprovalPalette() {
+  const pal = document.getElementById('apr-palette-box');
+  if (pal) pal.innerHTML = renderApprovalPaletteHtml();
+}
+
+function createApprovalSubject() {
+  const name = (prompt('New Subject Name (e.g. Travel, IT Request, Petty Cash):', '') || '').trim();
+  if (!name) return;
+  const list = getApprovalSubjects();
+  if (list.some(s => s.key.toLowerCase() === name.toLowerCase())) {
+    return showToast('Subject already exists.', 'error');
+  }
+  const icons = ['📌', '🧾', '🚚', '💼', '🛠️', '✨'];
+  const icon = icons[list.length % icons.length];
+  list.push({ key: name, icon, bg: '#eff6ff', color: '#2563eb', label: name });
+  saveApprovalSubjects(list);
+  refreshApprovalPalette();
+  showToast('Subject created!', 'success');
+}
+
+function editApprovalSubject(idx) {
+  const list = getApprovalSubjects();
+  const item = list[idx];
+  if (!item) return;
+  const next = (prompt('Edit Subject Name:', item.label) || '').trim();
+  if (!next) return;
+  const oldKey = item.key;
+  item.label = next;
+  if (item.key !== 'Approver') item.key = next;
+  saveApprovalSubjects(list);
+  if (window._aprStudio && window._aprStudio.type === oldKey) {
+    window._aprStudio.type = item.key;
+  }
+  refreshApprovalPalette();
+  refreshAprStudio();
+}
+
+function deleteApprovalSubject(idx) {
+  const list = getApprovalSubjects();
+  const item = list[idx];
+  if (!item) return;
+  if (list.length <= 1) return showToast('Keep at least one subject.', 'error');
+  if (!confirm(`Delete subject "${item.label}"?`)) return;
+  list.splice(idx, 1);
+  saveApprovalSubjects(list);
+  refreshApprovalPalette();
+}
+
+function initDefaultAprGraph(defaultApproverId) {
+  return {
+    subjectDropped: false,
+    type: 'Expense',
+    amount: '0',
+    title: '',
+    desc: '',
+    selectedNode: '',
+    nextId: 1,
+    nodes: [
+      { id: 'subject', kind: 'subject', x: 18, y: 112 },
+      { id: 'apr_0', kind: 'approver', x: 184, y: 104, userId: defaultApproverId },
+      { id: 'if_node', kind: 'if', x: 356, y: 108 },
+      { id: 'approved', kind: 'approved', x: 526, y: 38 },
+      { id: 'rejected', kind: 'rejected', x: 526, y: 176 }
+    ],
+    edges: [
+      { from: 'subject', to: 'apr_0', fromSide: 'right', toSide: 'left', color: '#94a3b8' },
+      { from: 'apr_0', to: 'if_node', fromSide: 'right', toSide: 'left', color: '#94a3b8' },
+      { from: 'if_node', to: 'approved', fromSide: 'right', toSide: 'left', color: '#16a34a', label: 'true' },
+      { from: 'if_node', to: 'rejected', fromSide: 'right', toSide: 'left', color: '#dc2626', label: 'false' }
+    ]
+  };
+}
+
+function getAprPortCoord(nodeEl, side) {
+  const x = nodeEl.offsetLeft;
+  const y = nodeEl.offsetTop;
+  const w = nodeEl.offsetWidth || 128;
+  const h = nodeEl.offsetHeight || 88;
+  if (side === 'top') return { x: x + w / 2, y: y };
+  if (side === 'bottom') return { x: x + w / 2, y: y + h };
+  if (side === 'left') return { x: x, y: y + h / 2 };
+  return { x: x + w, y: y + h / 2 };
+}
+
+function renderAprEdgesSvg() {
+  const svg = document.getElementById('apr-edges-svg');
+  const stage = document.getElementById('apr-free-stage');
+  const st = window._aprStudio;
+  if (!svg || !stage || !st) return;
+
+  let maxW = 680;
+  let maxH = 325;
+  st.nodes.forEach(n => {
+    maxW = Math.max(maxW, n.x + 165);
+    maxH = Math.max(maxH, n.y + 135);
+  });
+  stage.style.minWidth = maxW + 'px';
+  stage.style.minHeight = maxH + 'px';
+  svg.setAttribute('viewBox', `0 0 ${maxW} ${maxH}`);
+
+  let html = '';
+  st.edges.forEach(ed => {
+    const elFrom = document.getElementById('apr-node-' + ed.from);
+    const elTo = document.getElementById('apr-node-' + ed.to);
+    if (!elFrom || !elTo) return;
+    const p1 = getAprPortCoord(elFrom, ed.fromSide || 'right');
+    const p2 = getAprPortCoord(elTo, ed.toSide || 'left');
+    let c1x = p1.x, c1y = p1.y, c2x = p2.x, c2y = p2.y;
+    const dx = Math.max(36, Math.abs(p2.x - p1.x) * 0.45);
+    const dy = Math.max(36, Math.abs(p2.y - p1.y) * 0.45);
+    if ((ed.fromSide || 'right') === 'bottom') c1y += dy;
+    else if (ed.fromSide === 'top') c1y -= dy;
+    else if (ed.fromSide === 'left') c1x -= dx;
+    else c1x += dx;
+
+    if ((ed.toSide || 'left') === 'top') c2y -= dy;
+    else if (ed.toSide === 'bottom') c2y += dy;
+    else if (ed.toSide === 'right') c2x += dx;
+    else c2x -= dx;
+
+    const col = ed.color || '#94a3b8';
+    html += `<path d="M ${p1.x} ${p1.y} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${p2.x} ${p2.y}" fill="none" stroke="${col}" stroke-width="2"/>`;
+    html += `<circle cx="${p1.x}" cy="${p1.y}" r="3" fill="${col}"/>`;
+    html += `<circle cx="${p2.x}" cy="${p2.y}" r="3.5" fill="${col}"/>`;
+    if (ed.label) {
+      const mx = (p1.x + p2.x) / 2;
+      const my = (p1.y + p2.y) / 2 - 5;
+      html += `<text x="${mx}" y="${my}" text-anchor="middle" font-size="10" font-weight="700" fill="${col}">${escapeHtml(ed.label)}</text>`;
+    }
+  });
+  svg.innerHTML = html;
+}
+
 function renderApprovalFlowCanvas() {
-  const st = window._aprStudio || { subjectDropped: false, type: 'Expense', amount: '0', title: '', desc: '', steps: [state.users[0]?.id || ''], selectedNode: '' };
-  const subjMeta = APPROVAL_SUBJECTS.find(s => s.key === st.type) || APPROVAL_SUBJECTS[0];
-  const arrowSvg = `<div class="n8n-conn"><svg width="32" height="20" viewBox="0 0 32 20"><circle cx="3" cy="10" r="2.5" fill="#94a3b8"/><line x1="5" y1="10" x2="25" y2="10" stroke="#94a3b8" stroke-width="1.8"/><polygon points="24,6 31,10 24,14" fill="#94a3b8"/></svg></div>`;
-  const fourPlusPorts = (insertIdx) => `
-    <button type="button" class="n8n-port-plus top" onclick="event.stopPropagation();insertApprovalFlowStep(${insertIdx})" title="Add Step">+</button>
-    <button type="button" class="n8n-port-plus right" onclick="event.stopPropagation();insertApprovalFlowStep(${insertIdx})" title="Add Step After">+</button>
-    <button type="button" class="n8n-port-plus bottom" onclick="event.stopPropagation();insertApprovalFlowStep(${insertIdx})" title="Add Step">+</button>
-    <button type="button" class="n8n-port-plus left" onclick="event.stopPropagation();insertApprovalFlowStep(${Math.max(0, insertIdx - 1)})" title="Add Step Before">+</button>
+  const st = window._aprStudio || initDefaultAprGraph(state.users[0]?.id || '');
+  const subjects = getApprovalSubjects();
+  const subjMeta = subjects.find(s => s.key === st.type) || subjects[0] || DEFAULT_APPROVAL_SUBJECTS[0];
+
+  const fourPlusPorts = (nodeId) => `
+    <button type="button" class="n8n-port-plus top" onmousedown="event.stopPropagation()" ontouchstart="event.stopPropagation()" onclick="event.stopPropagation();addAprNodeAt('${nodeId}', 'top')" title="Add Node Top">+</button>
+    <button type="button" class="n8n-port-plus right" onmousedown="event.stopPropagation()" ontouchstart="event.stopPropagation()" onclick="event.stopPropagation();addAprNodeAt('${nodeId}', 'right')" title="Add Node Right">+</button>
+    <button type="button" class="n8n-port-plus bottom" onmousedown="event.stopPropagation()" ontouchstart="event.stopPropagation()" onclick="event.stopPropagation();addAprNodeAt('${nodeId}', 'bottom')" title="Add Node Bottom">+</button>
+    <button type="button" class="n8n-port-plus left" onmousedown="event.stopPropagation()" ontouchstart="event.stopPropagation()" onclick="event.stopPropagation();addAprNodeAt('${nodeId}', 'left')" title="Add Node Left">+</button>
   `;
 
-  return `
-    <div class="n8n-flow-row">
-      ${st.subjectDropped ? `
-        <div class="n8n-node ${st.selectedNode === 'subject' ? 'active-step' : ''}" style="cursor:pointer;" onclick="selectAprStudioNode('subject')">
-          ${fourPlusPorts(0)}
-          <button type="button" class="n8n-node-remove" onclick="event.stopPropagation();clearAprSubjectNode()" title="Remove">×</button>
+  const nodesHtml = st.nodes.map(n => {
+    if (n.kind === 'subject') {
+      if (!st.subjectDropped) {
+        return `
+          <div id="apr-node-${n.id}" class="n8n-drop-zone" style="position:absolute;left:${n.x}px;top:${n.y}px;z-index:2;cursor:grab;"
+            onmousedown="startAprNodeDrag(event, '${n.id}')" ontouchstart="startAprNodeDrag(event, '${n.id}')"
+            ondragover="onAprDragOver(event)" ondragleave="onAprDragLeave(event)" ondrop="onAprDrop(event)">
+            <span style="font-size:18px;margin-bottom:2px;">⬇</span>
+            <span>Drop Subject Here</span>
+          </div>
+        `;
+      }
+      return `
+        <div id="apr-node-${n.id}" class="n8n-node ${st.selectedNode === n.id ? 'active-step' : ''}" style="left:${n.x}px;top:${n.y}px;"
+          onmousedown="startAprNodeDrag(event, '${n.id}')" ontouchstart="startAprNodeDrag(event, '${n.id}')" onclick="selectAprStudioNode('${n.id}')">
+          ${fourPlusPorts(n.id)}
+          <button type="button" class="n8n-node-remove" onmousedown="event.stopPropagation()" onclick="event.stopPropagation();clearAprSubjectNode()" title="Remove">×</button>
           <div class="n8n-node-icon" style="background:${subjMeta.bg};color:${subjMeta.color};">${subjMeta.icon}</div>
           <div class="n8n-node-title">${escapeHtml(st.type)}</div>
           <div class="n8n-node-sub">${escapeHtml(st.title || ('$' + Number(st.amount || 0).toFixed(2)))}</div>
         </div>
-      ` : `
-        <div class="n8n-drop-zone" ondragover="onAprDragOver(event)" ondragleave="onAprDragLeave(event)" ondrop="onAprDrop(event)">
-          <span style="font-size:18px;margin-bottom:2px;">⬇</span>
-          <span>Drop Subject Here</span>
-        </div>
-      `}
-
-      ${st.steps.map((uid, idx) => `
-        ${arrowSvg}
-        <div class="n8n-node ${st.selectedNode === 'step_' + idx ? 'active-step' : ''}" style="cursor:pointer;" onclick="selectAprStudioNode('step_${idx}')">
-          ${fourPlusPorts(idx + 1)}
-          ${st.steps.length > 1 ? `<button type="button" class="n8n-node-remove" onclick="event.stopPropagation();removeApprovalFlowStep(${idx})" title="Remove Step">×</button>` : ''}
+      `;
+    }
+    if (n.kind === 'approver') {
+      const aprIdx = st.nodes.filter(x => x.kind === 'approver').findIndex(x => x.id === n.id);
+      const totalApr = st.nodes.filter(x => x.kind === 'approver').length;
+      return `
+        <div id="apr-node-${n.id}" class="n8n-node ${st.selectedNode === n.id ? 'active-step' : ''}" style="left:${n.x}px;top:${n.y}px;"
+          onmousedown="startAprNodeDrag(event, '${n.id}')" ontouchstart="startAprNodeDrag(event, '${n.id}')" onclick="selectAprStudioNode('${n.id}')">
+          ${fourPlusPorts(n.id)}
+          ${totalApr > 1 ? `<button type="button" class="n8n-node-remove" onmousedown="event.stopPropagation()" onclick="event.stopPropagation();removeAprNodeById('${n.id}')" title="Remove Step">×</button>` : ''}
           <div class="n8n-node-icon" style="background:#dbeafe;color:#2563eb;">👤</div>
-          <div class="n8n-node-title">Approver ${idx + 1}</div>
-          <select class="n8n-node-select" onclick="event.stopPropagation()" onchange="updateApprovalFlowStep(${idx}, this.value)">
-            ${state.users.map(u => `<option value="${u.id}" ${u.id === uid ? 'selected' : ''}>${escapeHtml(u.name)} (${escapeHtml(u.role)})</option>`).join('')}
+          <div class="n8n-node-title">Approver ${aprIdx + 1}</div>
+          <select class="n8n-node-select" onmousedown="event.stopPropagation()" ontouchstart="event.stopPropagation()" onclick="event.stopPropagation()" onchange="updateAprNodeUser('${n.id}', this.value)">
+            ${state.users.map(u => `<option value="${u.id}" ${u.id === n.userId ? 'selected' : ''}>${escapeHtml(u.name)} (${escapeHtml(u.role)})</option>`).join('')}
           </select>
         </div>
-      `).join('')}
-
-      ${arrowSvg}
-      <div class="n8n-node">
-        ${fourPlusPorts(st.steps.length)}
-        <div class="n8n-node-icon" style="background:#fef3c7;color:#d97706;">🔀</div>
-        <div class="n8n-node-title">IF Decision</div>
-        <div class="n8n-node-sub">Approve / Reject</div>
-      </div>
-
-      <div class="n8n-conn" style="width:26px;">
-        <svg width="26" height="72" viewBox="0 0 26 72">
-          <path d="M 0 36 C 13 36, 11 14, 26 14" fill="none" stroke="#16a34a" stroke-width="1.8"/>
-          <path d="M 0 36 C 13 36, 11 58, 26 58" fill="none" stroke="#dc2626" stroke-width="1.8"/>
-        </svg>
-      </div>
-
-      <div class="n8n-branches">
-        <div class="n8n-branch-row">
-          <span class="n8n-branch-tag" style="background:#dcfce7;color:#15803d;">true</span>
-          <div class="n8n-node" style="width:104px;padding:7px 6px;border-color:#86efac;">
-            <div class="n8n-node-icon" style="width:26px;height:26px;font-size:13px;background:#dcfce7;color:#16a34a;margin-bottom:3px;">✅</div>
-            <div class="n8n-node-title" style="font-size:11px;">Approved</div>
-          </div>
+      `;
+    }
+    if (n.kind === 'if') {
+      return `
+        <div id="apr-node-${n.id}" class="n8n-node" style="left:${n.x}px;top:${n.y}px;"
+          onmousedown="startAprNodeDrag(event, '${n.id}')" ontouchstart="startAprNodeDrag(event, '${n.id}')">
+          ${fourPlusPorts(n.id)}
+          <div class="n8n-node-icon" style="background:#fef3c7;color:#d97706;">🔀</div>
+          <div class="n8n-node-title">IF Decision</div>
+          <div class="n8n-node-sub">Approve / Reject</div>
         </div>
-        <div class="n8n-branch-row">
-          <span class="n8n-branch-tag" style="background:#fee2e2;color:#b91c1c;">false</span>
-          <div class="n8n-node" style="width:104px;padding:7px 6px;border-color:#fca5a5;">
-            <div class="n8n-node-icon" style="width:26px;height:26px;font-size:13px;background:#fee2e2;color:#dc2626;margin-bottom:3px;">❌</div>
-            <div class="n8n-node-title" style="font-size:11px;">Rejected</div>
-          </div>
+      `;
+    }
+    if (n.kind === 'approved') {
+      return `
+        <div id="apr-node-${n.id}" class="n8n-node" style="left:${n.x}px;top:${n.y}px;width:112px;padding:8px 6px;border-color:#86efac;"
+          onmousedown="startAprNodeDrag(event, '${n.id}')" ontouchstart="startAprNodeDrag(event, '${n.id}')">
+          ${fourPlusPorts(n.id)}
+          <div class="n8n-node-icon" style="width:28px;height:28px;font-size:14px;background:#dcfce7;color:#16a34a;margin-bottom:4px;">✅</div>
+          <div class="n8n-node-title" style="font-size:11.5px;">Approved</div>
         </div>
+      `;
+    }
+    return `
+      <div id="apr-node-${n.id}" class="n8n-node" style="left:${n.x}px;top:${n.y}px;width:112px;padding:8px 6px;border-color:#fca5a5;"
+        onmousedown="startAprNodeDrag(event, '${n.id}')" ontouchstart="startAprNodeDrag(event, '${n.id}')">
+        ${fourPlusPorts(n.id)}
+        <div class="n8n-node-icon" style="width:28px;height:28px;font-size:14px;background:#fee2e2;color:#dc2626;margin-bottom:4px;">❌</div>
+        <div class="n8n-node-title" style="font-size:11.5px;">Rejected</div>
       </div>
+    `;
+  }).join('');
+
+  setTimeout(renderAprEdgesSvg, 0);
+  return `
+    <div id="apr-free-stage" class="n8n-free-stage">
+      <svg id="apr-edges-svg" class="n8n-edges-svg"></svg>
+      ${nodesHtml}
     </div>
   `;
+}
+
+let _aprDrag = null;
+
+function startAprNodeDrag(e, nodeId) {
+  if (e.target && ['SELECT', 'OPTION', 'BUTTON'].includes(e.target.tagName)) return;
+  const st = window._aprStudio;
+  const node = st && st.nodes.find(n => n.id === nodeId);
+  if (!node) return;
+  const pt = e.touches ? e.touches[0] : e;
+  _aprDrag = {
+    node,
+    startX: pt.clientX,
+    startY: pt.clientY,
+    origX: node.x,
+    origY: node.y
+  };
+  if (!e.touches) e.preventDefault();
+}
+
+window.addEventListener('mousemove', (e) => {
+  if (!_aprDrag) return;
+  const dx = e.clientX - _aprDrag.startX;
+  const dy = e.clientY - _aprDrag.startY;
+  _aprDrag.node.x = Math.max(8, Math.round(_aprDrag.origX + dx));
+  _aprDrag.node.y = Math.max(8, Math.round(_aprDrag.origY + dy));
+  const el = document.getElementById('apr-node-' + _aprDrag.node.id);
+  if (el) { el.style.left = _aprDrag.node.x + 'px'; el.style.top = _aprDrag.node.y + 'px'; }
+  renderAprEdgesSvg();
+});
+
+window.addEventListener('mouseup', () => { _aprDrag = null; });
+
+window.addEventListener('touchmove', (e) => {
+  if (!_aprDrag || !e.touches || !e.touches[0]) return;
+  const pt = e.touches[0];
+  _aprDrag.node.x = Math.max(8, Math.round(_aprDrag.origX + (pt.clientX - _aprDrag.startX)));
+  _aprDrag.node.y = Math.max(8, Math.round(_aprDrag.origY + (pt.clientY - _aprDrag.startY)));
+  const el = document.getElementById('apr-node-' + _aprDrag.node.id);
+  if (el) { el.style.left = _aprDrag.node.x + 'px'; el.style.top = _aprDrag.node.y + 'px'; }
+  renderAprEdgesSvg();
+}, { passive: true });
+
+window.addEventListener('touchend', () => { _aprDrag = null; });
+
+function addAprNodeAt(anchorId, side) {
+  const st = window._aprStudio;
+  if (!st) return;
+  const anchor = st.nodes.find(n => n.id === anchorId);
+  if (!anchor) return;
+  const newId = 'apr_' + (st.nextId++);
+  let nx = anchor.x;
+  let ny = anchor.y;
+  let toSide = 'left';
+  if (side === 'bottom') { ny = anchor.y + 128; toSide = 'top'; }
+  else if (side === 'top') { ny = Math.max(12, anchor.y - 128); toSide = 'bottom'; }
+  else if (side === 'left') { nx = Math.max(12, anchor.x - 165); toSide = 'right'; }
+  else { nx = anchor.x + 165; toSide = 'left'; }
+
+  st.nodes.push({ id: newId, kind: 'approver', x: nx, y: ny, userId: state.users[0]?.id || '' });
+  st.edges.push({ from: anchorId, to: newId, fromSide: side, toSide: toSide, color: '#2563eb' });
+  refreshAprStudio();
+}
+
+function removeAprNodeById(nodeId) {
+  const st = window._aprStudio;
+  if (!st) return;
+  st.nodes = st.nodes.filter(n => n.id !== nodeId);
+  st.edges = st.edges.filter(ed => ed.from !== nodeId && ed.to !== nodeId);
+  refreshAprStudio();
+}
+
+function updateAprNodeUser(nodeId, userId) {
+  const st = window._aprStudio;
+  if (!st) return;
+  const node = st.nodes.find(n => n.id === nodeId);
+  if (node) node.userId = userId;
 }
 
 function renderAprNodeInspector() {
@@ -3790,7 +4056,7 @@ function renderAprNodeInspector() {
         <div class="form-group">
           <label>Subject / Type</label>
           <select id="apr-type" onchange="syncAprStudioFields()">
-            ${['Expense', 'Purchase', 'Discount', 'Leave / OT', 'Stock Adjustment'].map(t => `<option ${st.type === t ? 'selected' : ''}>${t}</option>`).join('')}
+            ${getApprovalSubjects().filter(s => s.key !== 'Approver').map(s => `<option value="${escapeHtml(s.key)}" ${st.type === s.key ? 'selected' : ''}>${escapeHtml(s.label)}</option>`).join('')}
           </select>
         </div>
         <div class="form-group"><label>Amount ($)</label><input type="number" step="0.01" id="apr-amount" value="${escapeHtml(st.amount)}" oninput="syncAprStudioFields()" /></div>
@@ -3848,8 +4114,8 @@ function applyAprPaletteItem(key) {
   const st = window._aprStudio;
   if (!st) return;
   if (key === 'Approver') {
-    st.steps.push(state.users[0]?.id || '');
-    refreshAprStudio();
+    const lastApr = [...st.nodes].reverse().find(n => n.kind === 'approver') || st.nodes[0];
+    addAprNodeAt(lastApr.id, 'bottom');
     return;
   }
   st.type = key;
@@ -3895,29 +4161,15 @@ function updateApprovalFlowStep(idx, userId) {
 
 function openNewApprovalModal() {
   const defaultApprover = (state.users.find(u => u.role === 'Admin') || state.users[0] || {}).id || '';
-  window._aprStudio = {
-    subjectDropped: false,
-    type: 'Expense',
-    amount: '0',
-    title: '',
-    desc: '',
-    steps: [defaultApprover],
-    selectedNode: ''
-  };
+  window._aprStudio = initDefaultAprGraph(defaultApprover);
   openModal('Create & Submit Approval Flow', `
     <form onsubmit="submitNewApproval(event)">
       <div class="n8n-studio">
         <div id="apr-flow-canvas" class="n8n-flow-canvas" style="margin-bottom:0;" ondragover="event.preventDefault()" ondrop="onAprDrop(event)">
           ${renderApprovalFlowCanvas()}
         </div>
-        <div class="n8n-palette">
-          <div style="font-size:11.5px;font-weight:700;color:#475569;text-transform:uppercase;letter-spacing:0.4px;width:100%;">Subjects (Drag or Tap)</div>
-          ${APPROVAL_SUBJECTS.map(s => `
-            <div class="n8n-palette-item" draggable="true" ondragstart="onAprDragStart(event, '${s.key}')" onclick="applyAprPaletteItem('${s.key}')">
-              <span style="width:26px;height:26px;border-radius:7px;background:${s.bg};color:${s.color};display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;">${s.icon}</span>
-              <span>${escapeHtml(s.label)}</span>
-            </div>
-          `).join('')}
+        <div id="apr-palette-box" class="n8n-palette">
+          ${renderApprovalPaletteHtml()}
         </div>
       </div>
       <div id="apr-node-inspector-wrap">
@@ -3925,6 +4177,7 @@ function openNewApprovalModal() {
       </div>
     </form>
   `, true);
+  setTimeout(renderAprEdgesSvg, 30);
 }
 
 async function submitNewApproval(e) {
@@ -3933,12 +4186,13 @@ async function submitNewApproval(e) {
   if (!st || !st.subjectDropped) {
     return showToast('Please drop or select a Subject node first.', 'error');
   }
-  const aid = st.steps[0];
+  const aprNodes = st.nodes.filter(n => n.kind === 'approver');
+  const aid = aprNodes[0] ? aprNodes[0].userId : (state.users[0]?.id || '');
   const approver = state.users.find(u => u.id === aid);
   let desc = (st.desc || '').trim();
-  if (st.steps.length > 1) {
-    const stepNames = st.steps.map((id, i) => {
-      const u = state.users.find(x => x.id === id);
+  if (aprNodes.length > 1) {
+    const stepNames = aprNodes.map((n, i) => {
+      const u = state.users.find(x => x.id === n.userId);
       return `${i + 1}. ${u ? u.name : 'Approver'}`;
     }).join(' → ');
     desc = (desc ? desc + '\n' : '') + `[Flow: ${stepNames}]`;

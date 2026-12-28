@@ -313,27 +313,41 @@ tr:hover td { background: #fafbfd; }
   background-size: 16px 16px;
   border: 1px solid var(--border);
   border-radius: 14px;
-  padding: 18px 14px;
-  overflow-x: auto;
+  padding: 0;
+  overflow: auto;
   margin-bottom: 14px;
+  position: relative;
+  min-height: 330px;
+  max-height: 430px;
 }
-.n8n-flow-row {
-  display: inline-flex;
-  align-items: center;
-  gap: 0;
-  min-width: max-content;
+.n8n-free-stage {
+  position: relative;
+  min-width: 680px;
+  min-height: 325px;
+}
+.n8n-edges-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
 }
 .n8n-node {
-  width: 126px;
+  width: 128px;
   background: #ffffff;
   border: 1.5px solid #cbd5e1;
   border-radius: 14px;
   padding: 10px 8px;
   text-align: center;
   box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
-  position: relative;
-  flex-shrink: 0;
+  position: absolute;
+  z-index: 2;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
 }
+.n8n-node:active { cursor: grabbing; }
 .n8n-node.active-step { border-color: #2563eb; box-shadow: 0 4px 14px rgba(37, 99, 235, 0.14); }
 .n8n-node-icon {
   width: 36px; height: 36px; border-radius: 10px; margin: 0 auto 6px;
@@ -399,8 +413,9 @@ tr:hover td { background: #fafbfd; }
 .n8n-palette-item {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 7px 8px;
   background: #ffffff;
   border: 1.5px solid #e2e8f0;
   border-radius: 10px;
@@ -411,6 +426,14 @@ tr:hover td { background: #fafbfd; }
   user-select: none;
   transition: border-color 0.14s ease, transform 0.12s ease, box-shadow 0.14s ease;
 }
+.n8n-palette-actions { display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0; }
+.n8n-pal-btn {
+  width: 24px; height: 24px; border: none; background: transparent; border-radius: 6px;
+  cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
+  color: #64748b; padding: 0; transition: background 0.12s ease, color 0.12s ease;
+}
+.n8n-pal-btn:hover { background: #eff6ff; color: #2563eb; }
+.n8n-pal-btn.del:hover { background: #fef2f2; color: #dc2626; }
 .n8n-palette-item:hover { border-color: #2563eb; box-shadow: 0 3px 10px rgba(37, 99, 235, 0.12); transform: translateY(-1px); }
 .n8n-palette-item:active { cursor: grabbing; }
 .n8n-drop-zone {
