@@ -5,8 +5,31 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.32.0';
-const APP_UPDATED_AT = '2026-12-28 09:22';
+const APP_VERSION = 'v1.33.0';
+const APP_UPDATED_AT = '2026-12-28 09:28';
+
+if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  });
+}
+
+let _deferredInstallPrompt = null;
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  _deferredInstallPrompt = e;
+});
+
+async function promptInstallPwaApp() {
+  if (!_deferredInstallPrompt) {
+    showToast('Tap Chrome menu (⋮) → Install app / Add to Home screen.', 'info');
+    return;
+  }
+  _deferredInstallPrompt.prompt();
+  try { await _deferredInstallPrompt.userChoice; } catch (e) {}
+  _deferredInstallPrompt = null;
+  renderCurrentPage();
+}
 
 const DEFAULT_SHEET_URL = 'https://script.google.com/macros/s/AKfycbyO6q3Fdm6kZ3ot23udem_y5jMmKvm_2-58eynnyyVHHmCSckmgQqLufpdeKVZD7fV6/exec';
 
@@ -5011,9 +5034,14 @@ function renderSettings() {
           </ul>
         </div>
 
-        <button type="button" class="btn btn-primary btn-sm" onclick="window.location.href = window.location.pathname + '?v=' + Date.now()">
-          ↻ Reload Latest Version
-        </button>
+        <div class="flex" style="gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-primary btn-sm" onclick="window.location.href = window.location.pathname + '?v=' + Date.now()">
+            ↻ Reload Latest Version
+          </button>
+          <button type="button" class="btn btn-success btn-sm" onclick="promptInstallPwaApp()">
+            📲 Install App
+          </button>
+        </div>
       </div>
     `;
   } else if (activeTab === 'sheet' && isAdmin) {
