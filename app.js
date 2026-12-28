@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.54.0';
-const APP_UPDATED_AT = '2026-12-28 21:05';
+const APP_VERSION = 'v1.55.0';
+const APP_UPDATED_AT = '2026-12-28 21:10';
 
 if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
   window.addEventListener('load', () => {
@@ -4463,33 +4463,103 @@ function onAprCanvasBlankClick(e) {
 function openApprovalDetailModal(approvalId) {
   const a = state.approvals.find(x => x.id === approvalId);
   if (!a) return;
+  const reqUser = state.users.find(u => u.id === a.requesterId) || { name: a.requesterName };
+  const aprUser = state.users.find(u => u.id === a.approverId) || { name: a.approverName };
+  const flowMatch = String(a.description || '').match(/\[(?:Template:[^|\]]+\|\s*)?Flow:\s*([^\]]+)\]/);
+  const flowSteps = flowMatch ? flowMatch[1].split('→').map(s => s.trim()).filter(Boolean) : [];
+  const commentsList = String(a.comment || '').split('\n').map(s => s.trim()).filter(Boolean);
+
   openModal(`${a.type} — ${a.title}`, `
-    <div style="display:flex;flex-direction:column;gap:12px;">
-      <div class="flex-between" style="flex-wrap:wrap;gap:8px;padding-bottom:10px;border-bottom:1px solid var(--border);">
-        <div class="flex" style="gap:8px;">
+    <div style="display:flex;flex-direction:column;gap:14px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding:12px 14px;background:linear-gradient(135deg,#f8fafc,#eff6ff);border:1px solid #dbeafe;border-radius:12px;">
+        <div class="flex" style="gap:8px;flex-wrap:wrap;">
           <span class="badge badge-purple">${escapeHtml(a.type)}</span>
           <span class="badge ${a.status === 'Approved' ? 'badge-green' : a.status === 'Rejected' ? 'badge-red' : 'badge-yellow'}">${escapeHtml(a.status)}</span>
+          <code style="font-size:11px;color:#64748b;background:#fff;padding:2px 7px;border-radius:6px;border:1px solid var(--border);">${escapeHtml(a.id)}</code>
         </div>
-        <strong style="font-size:16px;color:var(--primary);">${formatMoney(a.amount)}</strong>
+        <div style="text-align:right;">
+          <div class="muted" style="font-size:11px;">Total Amount</div>
+          <strong style="font-size:18px;color:var(--primary);">${formatMoney(a.amount)}</strong>
+        </div>
       </div>
-      <div class="form-row" style="gap:10px;background:var(--surface-alt);padding:10px 12px;border-radius:10px;border:1px solid var(--border);">
-        <div><span class="muted" style="font-size:11.5px;">Requester</span><div><strong>${escapeHtml(a.requesterName)}</strong></div></div>
-        <div><span class="muted" style="font-size:11.5px;">Approver</span><div><strong>${escapeHtml(a.approverName)}</strong></div></div>
-        <div><span class="muted" style="font-size:11.5px;">Submitted</span><div><strong>${formatTime(a.createdAt)}</strong></div></div>
+
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;">
+        <div style="background:var(--surface-alt);padding:10px 12px;border-radius:10px;border:1px solid var(--border);display:flex;align-items:center;gap:10px;">
+          ${renderAvatar(reqUser, 34, 13)}
+          <div>
+            <div class="muted" style="font-size:11px;">Requester</div>
+            <strong style="font-size:13.5px;">${escapeHtml(a.requesterName)}</strong>
+          </div>
+        </div>
+        <div style="background:var(--surface-alt);padding:10px 12px;border-radius:10px;border:1px solid var(--border);display:flex;align-items:center;gap:10px;">
+          ${renderAvatar(aprUser, 34, 13)}
+          <div>
+            <div class="muted" style="font-size:11px;">Approver</div>
+            <strong style="font-size:13.5px;">${escapeHtml(a.approverName)}</strong>
+          </div>
+        </div>
+        <div style="background:var(--surface-alt);padding:10px 12px;border-radius:10px;border:1px solid var(--border);">
+          <div class="muted" style="font-size:11px;">Submitted</div>
+          <strong style="font-size:13.5px;">${formatTime(a.createdAt)}</strong>
+        </div>
       </div>
+
+      ${flowSteps.length > 0 ? `
+        <div style="background:var(--surface-alt);padding:10px 12px;border-radius:10px;border:1px solid var(--border);">
+          <div style="font-size:11.5px;font-weight:700;color:#475569;margin-bottom:6px;">Approval Workflow</div>
+          <div class="stepper" style="margin:0;">
+            ${flowSteps.map(st => `<span class="step-item ${a.status === 'Approved' ? 'done' : 'current'}">${escapeHtml(st)}</span>`).join('<span class="muted">→</span>')}
+          </div>
+        </div>
+      ` : ''}
+
       <div>
-        <div style="font-size:12px;font-weight:700;color:#475569;margin-bottom:4px;">Details &amp; Attachments</div>
+        <div style="font-size:12px;font-weight:700;color:#475569;margin-bottom:6px;">Details &amp; Attachments</div>
         <div style="background:var(--surface-alt);padding:12px;border-radius:10px;border:1px solid var(--border);">
           ${renderApprovalDescription(a.description)}
         </div>
       </div>
-      ${a.comment ? `
-        <div style="background:#fef3c7;border:1px solid #fde68a;padding:10px 12px;border-radius:10px;">
-          <strong style="font-size:12px;">Approver Note:</strong> ${escapeHtml(a.comment)}
+
+      <div style="border-top:1px solid var(--border);padding-top:12px;">
+        <div style="font-size:12.5px;font-weight:700;color:#0f172a;margin-bottom:8px;">💬 Comments &amp; Approval Activity (${commentsList.length})</div>
+        <div id="apr-comments-feed" style="display:flex;flex-direction:column;gap:8px;margin-bottom:10px;">
+          ${commentsList.length === 0 ? '<div class="muted" style="font-size:12.5px;">No comments or approval activity yet.</div>' : commentsList.map(line => {
+            const isApprovedLine = line.startsWith('✅');
+            const isRejectedLine = line.startsWith('❌');
+            const bg = isApprovedLine ? '#f0fdf4' : isRejectedLine ? '#fef2f2' : '#f8fafc';
+            const bd = isApprovedLine ? '#bbf7d0' : isRejectedLine ? '#fecaca' : 'var(--border)';
+            const col = isApprovedLine ? '#166534' : isRejectedLine ? '#991b1b' : '#0f172a';
+            return `<div style="padding:8px 12px;border-radius:10px;background:${bg};border:1px solid ${bd};color:${col};font-size:13px;font-weight:${(isApprovedLine || isRejectedLine) ? '600' : '500'};">${escapeHtml(line)}</div>`;
+          }).join('')}
         </div>
-      ` : ''}
+        <form class="flex" style="gap:8px;" onsubmit="postApprovalComment(event, '${a.id}')">
+          <input type="text" id="apr-comment-input" placeholder="Write a comment..." required style="flex:1;padding:8px 12px;border:1px solid var(--border);border-radius:10px;font-size:13.5px;outline:none;" />
+          <button type="submit" class="btn btn-primary btn-sm" style="border-radius:10px;padding:8px 16px;">Post</button>
+        </form>
+      </div>
     </div>
   `, true);
+}
+
+async function postApprovalComment(e, approvalId) {
+  e.preventDefault();
+  const inp = document.getElementById('apr-comment-input');
+  const txt = (inp?.value || '').trim();
+  if (!txt) return;
+  const a = state.approvals.find(x => x.id === approvalId);
+  if (!a) return;
+  const entry = `💬 ${state.user.name} • ${formatTime(new Date().toISOString())}: ${txt}`;
+  const fullComment = (a.comment ? a.comment + '\n' : '') + entry;
+  inp.value = '';
+  const res = await apiRequest('decideApproval', { approvalId, decision: a.status || 'Pending', comment: fullComment });
+  if (res.ok) {
+    a.comment = fullComment;
+    saveLocalCache();
+    openApprovalDetailModal(approvalId);
+    showToast('Comment posted!', 'success');
+  } else {
+    showToast(res.error || 'Could not post comment.', 'error');
+  }
 }
 
 function renderApprovalDescription(rawDesc) {
@@ -4832,11 +4902,14 @@ async function decideApprovalFromWork(taskId, approvalId, decision) {
 }
 
 async function decideApproval(approvalId, decision) {
-  const comment = prompt(`Optional comment for ${decision}:`, '') || '';
-  const res = await apiRequest('decideApproval', { approvalId, decision, comment });
+  const note = (prompt(`Optional comment for ${decision}:`, '') || '').trim();
+  const a = state.approvals.find(x => x.id === approvalId);
+  const autoLine = `${decision === 'Approved' ? '✅ Approved' : '❌ Rejected'} by ${state.user.name} • ${formatTime(new Date().toISOString())}${note ? ' — ' + note : ''}`;
+  const fullComment = (a && a.comment ? a.comment + '\n' : '') + autoLine;
+  const res = await apiRequest('decideApproval', { approvalId, decision, comment: fullComment });
   if (res.ok) {
-    const a = state.approvals.find(x => x.id === approvalId);
-    if (a) { a.status = decision; a.comment = comment; }
+    if (a) { a.status = decision; a.comment = fullComment; }
+    saveLocalCache();
     updateBadges();
     renderCurrentPage();
     showToast(`Approval ${decision}`, 'success');
