@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.47.0';
-const APP_UPDATED_AT = '2026-12-28 14:58';
+const APP_VERSION = 'v1.48.0';
+const APP_UPDATED_AT = '2026-12-28 15:46';
 
 if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
   window.addEventListener('load', () => {
@@ -3670,7 +3670,7 @@ function renderApprovals() {
                 <td><span class="badge badge-purple">${escapeHtml(a.type)}</span></td>
                 <td>
                   <strong>${escapeHtml(a.title)}</strong>
-                  <div class="muted">${escapeHtml(a.description)}</div>
+                  ${renderApprovalDescription(a.description)}
                   ${a.comment ? `<div class="muted">Note: ${escapeHtml(a.comment)}</div>` : ''}
                 </td>
                 <td><strong>${formatMoney(a.amount)}</strong></td>
@@ -4450,9 +4450,36 @@ function onAprCanvasBlankClick(e) {
   }
 }
 
+function renderApprovalDescription(rawDesc) {
+  const raw = String(rawDesc || '');
+  const marker = '\n__APR_FILES__:';
+  const idx = raw.indexOf(marker);
+  const textPart = idx >= 0 ? raw.slice(0, idx) : raw;
+  let files = [];
+  if (idx >= 0) {
+    try { files = JSON.parse(raw.slice(idx + marker.length)); } catch (e) {}
+  }
+  const highlighted = escapeHtml(textPart).replace(/@([A-Za-z0-9_.\- ]+?)(?=\s|$|,|\.)/g, '<span style="color:#2563eb;font-weight:700;">@$1</span>');
+  const filesHtml = files.length > 0 ? `
+    <div class="flex" style="gap:6px;flex-wrap:wrap;margin-top:6px;">
+      ${files.map(f => {
+        if (f.isImage) {
+          return `<img src="${escapeHtml(f.url)}" onclick="openMediaFullModal('image','${escapeHtml(f.url)}')" title="${escapeHtml(f.name)}" style="width:42px;height:42px;object-fit:cover;border-radius:6px;border:1px solid var(--border);cursor:pointer;" />`;
+        }
+        return `<a href="${escapeHtml(f.previewUrl || f.url)}" target="_blank" rel="noopener" class="badge badge-blue" style="text-decoration:none;cursor:pointer;">📎 ${escapeHtml(f.name)}</a>`;
+      }).join('')}
+    </div>
+  ` : '';
+  return `<div class="muted" style="white-space:pre-line;">${highlighted}</div>${filesHtml}`;
+}
+
 function onNewApprovalTemplateChange() {
   const sel = document.getElementById('apr-select-tpl');
   const preview = document.getElementById('apr-tpl-preview');
+  const titleEl = document.getElementById('apr-sub-title');
+  const amtEl = document.getElementById('apr-sub-amount');
+  const descEl = document.getElementById('apr-sub-desc');
+  const modalTitle = document.getElementById('modal-title');
   if (!sel || !preview) return;
   const templates = getApprovalTemplates();
   const tpl = templates.find(t => t.id === sel.value);
@@ -4460,6 +4487,12 @@ function onNewApprovalTemplateChange() {
     preview.innerHTML = '';
     return;
   }
+  const stData = tpl.studioState || {};
+  if (titleEl) titleEl.value = stData.title || tpl.name || '';
+  if (amtEl && stData.amount !== undefined) amtEl.value = stData.amount || '0';
+  if (descEl && stData.desc) descEl.value = stData.desc;
+  if (modalTitle) modalTitle.textContent = `Submit Approval Request — ${tpl.name}`;
+
   const flowText = (tpl.steps || []).map((s, i) => `${i + 1}. ${s.userName}`).join(' → ');
   preview.innerHTML = `
     <div style="background:var(--surface-alt);border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:12px;">
@@ -4467,6 +4500,125 @@ function onNewApprovalTemplateChange() {
       <div class="muted" style="font-size:12.5px;margin-top:3px;">Flow: ${escapeHtml(flowText || 'Default Approver')}</div>
     </div>
   `;
+}
+
+function renderApprovalFilesPreview() {
+  const box = document.getElementById('apr-files-preview');
+  if (!box) return;
+  const files = window._aprPendingFiles || [];
+  if (files.length === 0) {
+    box.innerHTML = '<div class="muted" style="font-size:12px;">No files attached (max 10 files).</div>';
+    return;
+  }
+  box.innerHTML = `
+    <div class="flex" style="gap:8px;flex-wrap:wrap;margin-top:6px;">
+      ${files.map((f, i) => f.isImage ? `
+        <div style="position:relative;width:58px;height:58px;">
+          <img src="${f.dataUrl}" onclick="openMediaFullModal('image','${f.dataUrl}')" style="width:58px;height:58px;object-fit:cover;border-radius:8px;border:1px solid var(--border);cursor:pointer;" title="${escapeHtml(f.name)}" />
+          <button type="button" onclick="removeApprovalPendingFile(${i})" style="position:absolute;top:-6px;right:-6px;width:18px;height:18px;border-radius:50%;border:none;background:#dc2626;color:#fff;font-size:11px;cursor:pointer;line-height:1;">×</button>
+        </div>
+      ` : `
+        <div style="display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:8px;background:var(--surface-alt);border:1px solid var(--border);font-size:12.5px;">
+          <span onclick="openApprovalFilePopup(${i})" style="cursor:pointer;font-weight:600;color:#2563eb;">📎 ${escapeHtml(f.name)}</span>
+          <button type="button" onclick="removeApprovalPendingFile(${i})" style="border:none;background:transparent;color:#dc2626;font-weight:700;cursor:pointer;">×</button>
+        </div>
+      `).join('')}
+    </div>
+  `;
+}
+
+function openApprovalFilePopup(idx) {
+  const f = (window._aprPendingFiles || [])[idx];
+  if (!f) return;
+  const win = window.open('', '_blank');
+  if (win) {
+    win.document.write(`<title>${escapeHtml(f.name)}</title><iframe src="${f.dataUrl}" style="border:0;width:100%;height:100vh;"></iframe>`);
+  } else {
+    showToast(`File: ${f.name} (${f.mimeType})`, 'info');
+  }
+}
+
+function removeApprovalPendingFile(idx) {
+  if (!window._aprPendingFiles) return;
+  window._aprPendingFiles.splice(idx, 1);
+  renderApprovalFilesPreview();
+}
+
+function handleApprovalFilesSelect(e) {
+  const picked = Array.from(e.target.files || []);
+  e.target.value = '';
+  if (!picked.length) return;
+  window._aprPendingFiles = window._aprPendingFiles || [];
+  const remaining = 10 - window._aprPendingFiles.length;
+  if (remaining <= 0) return showToast('Maximum 10 files allowed.', 'error');
+  const slice = picked.slice(0, remaining);
+  if (picked.length > remaining) showToast(`Only ${remaining} more file(s) added (limit 10).`, 'error');
+
+  slice.forEach(file => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (file.type.startsWith('image/')) {
+        const img = new Image();
+        img.onload = () => {
+          const maxDim = 1200;
+          let w = img.width, h = img.height;
+          if (w > maxDim || h > maxDim) {
+            const ratio = Math.min(maxDim / w, maxDim / h);
+            w = Math.round(w * ratio); h = Math.round(h * ratio);
+          }
+          const c = document.createElement('canvas');
+          c.width = w; c.height = h;
+          c.getContext('2d').drawImage(img, 0, 0, w, h);
+          window._aprPendingFiles.push({ name: file.name, mimeType: 'image/jpeg', isImage: true, dataUrl: c.toDataURL('image/jpeg', 0.82) });
+          renderApprovalFilesPreview();
+        };
+        img.src = reader.result;
+      } else {
+        window._aprPendingFiles.push({ name: file.name, mimeType: file.type || 'application/octet-stream', isImage: false, dataUrl: reader.result });
+        renderApprovalFilesPreview();
+      }
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function onApprovalDescInput(el) {
+  const box = document.getElementById('apr-mention-list');
+  if (!el || !box) return;
+  const pos = el.selectionStart || 0;
+  const before = el.value.slice(0, pos);
+  const m = before.match(/@([^\s@]*)$/);
+  if (!m) {
+    box.classList.add('hidden');
+    return;
+  }
+  const q = m[1].toLowerCase();
+  const matches = state.users.filter(u => !q || (u.name || '').toLowerCase().includes(q));
+  if (matches.length === 0) {
+    box.classList.add('hidden');
+    return;
+  }
+  box.innerHTML = matches.slice(0, 6).map(u => `
+    <button type="button" onclick="insertApprovalMention('${escapeHtml(u.name)}')" style="width:100%;border:none;background:transparent;padding:7px 10px;text-align:left;cursor:pointer;display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--border);">
+      ${renderAvatar(u, 24, 10)}
+      <strong style="font-size:13px;">${escapeHtml(u.name)}</strong>
+      <span class="muted" style="font-size:11.5px;">${escapeHtml(u.role)}</span>
+    </button>
+  `).join('');
+  box.classList.remove('hidden');
+}
+
+function insertApprovalMention(name) {
+  const el = document.getElementById('apr-sub-desc');
+  const box = document.getElementById('apr-mention-list');
+  if (!el) return;
+  const pos = el.selectionStart || el.value.length;
+  const before = el.value.slice(0, pos).replace(/@([^\s@]*)$/, '@' + name + ' ');
+  const after = el.value.slice(pos);
+  el.value = before + after;
+  if (box) box.classList.add('hidden');
+  el.focus();
+  el.setSelectionRange(before.length, before.length);
 }
 
 function openNewApprovalModal() {
@@ -4482,6 +4634,7 @@ function openNewApprovalModal() {
     `);
     return;
   }
+  window._aprPendingFiles = [];
   openModal('Submit Approval Request', `
     <form onsubmit="submitNewApproval(event)">
       <div class="form-group">
@@ -4495,11 +4648,24 @@ function openNewApprovalModal() {
         <div class="form-group"><label>Title</label><input type="text" id="apr-sub-title" placeholder="Enter approval title..." required /></div>
         <div class="form-group"><label>Amount ($)</label><input type="number" step="0.01" id="apr-sub-amount" value="0" /></div>
       </div>
-      <div class="form-group"><label>Details / Justification</label><textarea id="apr-sub-desc" rows="3" placeholder="Describe details..."></textarea></div>
-      <button type="submit" class="btn btn-primary btn-full">Submit Approval Request</button>
+      <div class="form-group" style="position:relative;">
+        <label>Details / Justification <span class="muted">(type @ to mention staff)</span></label>
+        <textarea id="apr-sub-desc" rows="3" placeholder="Describe details... (type @name to mention staff)" oninput="onApprovalDescInput(this)"></textarea>
+        <div id="apr-mention-list" class="hidden" style="position:absolute;left:0;right:0;top:100%;z-index:50;background:#fff;border:1px solid var(--border);border-radius:10px;box-shadow:0 10px 24px rgba(15,23,42,0.14);max-height:180px;overflow-y:auto;"></div>
+      </div>
+      <div class="form-group">
+        <div class="flex-between" style="margin-bottom:4px;">
+          <label style="margin-bottom:0;">Attachments (Images / Files • Max 10)</label>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('apr-file-input').click()">📎 Upload File</button>
+        </div>
+        <input type="file" id="apr-file-input" multiple class="hidden" onchange="handleApprovalFilesSelect(event)" />
+        <div id="apr-files-preview"></div>
+      </div>
+      <button type="submit" id="apr-sub-btn" class="btn btn-primary btn-full">Submit Approval Request</button>
     </form>
   `);
   onNewApprovalTemplateChange();
+  renderApprovalFilesPreview();
 }
 
 async function submitNewApproval(e) {
@@ -4514,6 +4680,38 @@ async function submitNewApproval(e) {
     const stepNames = steps.map((s, i) => `${i + 1}. ${s.userName}`).join(' → ');
     desc = (desc ? desc + '\n' : '') + `[Template: ${tpl.name} | Flow: ${stepNames}]`;
   }
+
+  const pendingFiles = window._aprPendingFiles || [];
+  const subBtn = document.getElementById('apr-sub-btn');
+  if (pendingFiles.length > 0) {
+    if (subBtn) { subBtn.disabled = true; subBtn.textContent = 'Uploading files...'; }
+    const uploadedFiles = [];
+    const isAppsScriptHost = typeof google !== 'undefined' && google.script && google.script.run;
+    for (const f of pendingFiles) {
+      if (state.sheetUrl || isAppsScriptHost) {
+        try {
+          const up = await apiRequest('uploadChatMedia', {
+            base64Data: String(f.dataUrl || '').replace(/^data:.*?;base64,/, ''),
+            mimeType: f.mimeType,
+            fileName: f.name,
+            folderId: state.driveFolderId || ''
+          });
+          if (up && up.ok) {
+            uploadedFiles.push({
+              name: f.name,
+              isImage: f.isImage,
+              url: f.isImage ? up.imageUrl : up.downloadUrl,
+              previewUrl: up.previewUrl
+            });
+            continue;
+          }
+        } catch (err) {}
+      }
+      uploadedFiles.push({ name: f.name, isImage: f.isImage, url: f.dataUrl });
+    }
+    desc += '\n__APR_FILES__:' + JSON.stringify(uploadedFiles);
+  }
+
   const res = await apiRequest('createApproval', {
     companyId: state.user.companyId,
     type: tpl.type,
@@ -4525,7 +4723,9 @@ async function submitNewApproval(e) {
     approverId: firstStep.userId,
     approverName: firstStep.userName
   });
+  if (subBtn) { subBtn.disabled = false; subBtn.textContent = 'Submit Approval Request'; }
   if (res.ok) {
+    window._aprPendingFiles = [];
     state.approvals.unshift(res.approval);
     closeModal();
     updateBadges();
