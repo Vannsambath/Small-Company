@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.69.0';
-const APP_UPDATED_AT = '2026-12-28 23:02';
+const APP_VERSION = 'v1.70.0';
+const APP_UPDATED_AT = '2026-12-28 23:08';
 
 const IMAGE_UPLOAD_MAX_DIM = 1200;
 const IMAGE_UPLOAD_QUALITY = 0.82;
@@ -445,10 +445,10 @@ function demoApiHandler(action, data) {
     }
     case 'checkInOut': {
       db.Attendance = db.Attendance || [];
-      const today = data.date || new Date().toISOString().slice(0, 10);
-      let rec = db.Attendance.find(r => r.companyId === data.companyId && r.userId === data.userId && r.date === today);
+      const today = data.date || getLocalDateStr();
+      let rec = [...db.Attendance].reverse().find(r => r.companyId === data.companyId && r.userId === data.userId && normalizeAttDate(r.date) === today && !r.checkOutTime);
       if (data.mode === 'IN') {
-        if (rec && rec.checkInTime) return { ok: false, error: 'Already checked in today.' };
+        if (rec && rec.checkInTime && !rec.checkOutTime) return { ok: false, error: 'Already checked in. Please check out first.' };
         rec = {
           id: genId('att'), companyId: data.companyId, userId: data.userId, userName: data.userName,
           staffId: data.staffId, date: today, checkInTime: data.time || now,
@@ -458,11 +458,12 @@ function demoApiHandler(action, data) {
         };
         db.Attendance.push(rec);
       } else {
-        if (!rec) return { ok: false, error: 'Please check in first today.' };
-        if (rec.checkOutTime) return { ok: false, error: 'Already checked out today.' };
+        if (!rec || !rec.checkInTime) return { ok: false, error: 'Please check in first.' };
+        if (rec.checkOutTime) return { ok: false, error: 'Already checked out.' };
         rec.checkOutTime = data.time || now;
         rec.checkOutLat = data.lat || '';
         rec.checkOutLng = data.lng || '';
+        if (data.note) rec.note = (rec.note ? rec.note + ' | ' : '') + data.note;
       }
       saveDemoDb(db);
       return { ok: true, record: rec };
@@ -5418,8 +5419,8 @@ function renderAttendance() {
   const isWorkDay = cfg.workDays.includes(todayDay) && !todayHoliday;
 
   const myRecords = state.attendance.filter(r => String(r.userId) === String(state.user.id));
-  const todayRec = myRecords.find(r => normalizeAttDate(r.date) === today)
-    || myRecords.find(r => r.checkInTime && getLocalDateStr(r.checkInTime) === today);
+  const todayRec = [...myRecords].reverse().find(r => normalizeAttDate(r.date) === today || (r.checkInTime && getLocalDateStr(r.checkInTime) === today));
+  const isCheckedIn = Boolean(todayRec && todayRec.checkInTime && !todayRec.checkOutTime);
   const myLeaves = state.approvals.filter(a => a.requesterId === state.user.id && (a.type === 'Leave' || a.type === 'Leave / OT'));
 
   const hasZone = cfg.zoneLat !== null && cfg.zoneLng !== null;
@@ -5478,10 +5479,10 @@ function renderAttendance() {
       </div>
 
       <div class="flex">
-        <button type="button" class="btn btn-success" style="flex:1;" ${todayRec && todayRec.checkInTime ? 'disabled' : ''} onclick="handleAttendanceCheck('IN')">
-          ✓ Check In Now
+        <button type="button" class="btn btn-success" style="flex:1;${isCheckedIn ? 'opacity:0.55;cursor:not-allowed;' : ''}" ${isCheckedIn ? 'disabled' : ''} onclick="handleAttendanceCheck('IN')">
+          ${isCheckedIn ? '🔒 Checked In' : '✓ Check In Now'}
         </button>
-        <button type="button" class="btn btn-primary" style="flex:1;" ${!todayRec || !todayRec.checkInTime || todayRec.checkOutTime ? 'disabled' : ''} onclick="handleAttendanceCheck('OUT')">
+        <button type="button" class="btn btn-primary" style="flex:1;${!isCheckedIn ? 'opacity:0.55;cursor:not-allowed;' : ''}" ${!isCheckedIn ? 'disabled' : ''} onclick="handleAttendanceCheck('OUT')">
           ⏹ Check Out Now
         </button>
       </div>
