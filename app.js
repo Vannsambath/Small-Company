@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.60.0';
-const APP_UPDATED_AT = '2026-12-28 22:02';
+const APP_VERSION = 'v1.61.0';
+const APP_UPDATED_AT = '2026-12-28 22:16';
 
 const IMAGE_UPLOAD_MAX_DIM = 1200;
 const IMAGE_UPLOAD_QUALITY = 0.82;
@@ -3979,6 +3979,7 @@ function renderApprovalFlowCanvas() {
     if (n.kind === 'approver') {
       const aprIdx = st.nodes.filter(x => x.kind === 'approver').findIndex(x => x.id === n.id);
       const totalApr = st.nodes.filter(x => x.kind === 'approver').length;
+      const boxTitle = n.label !== undefined && n.label !== '' ? n.label : `Approver ${aprIdx + 1}`;
       return `
         <div id="apr-node-${n.id}" class="n8n-node ${st.selectedNode === n.id ? 'active-step' : ''}" style="left:${n.x}px;top:${n.y}px;"
           onmousedown="startAprNodeDrag(event, '${n.id}')" ontouchstart="startAprNodeDrag(event, '${n.id}')" onclick="event.stopPropagation();selectAprStudioNode('${n.id}')">
@@ -3986,7 +3987,11 @@ function renderApprovalFlowCanvas() {
           <button type="button" class="n8n-node-dup" onmousedown="event.stopPropagation()" onclick="event.stopPropagation();duplicateAprNode('${n.id}')" title="Duplicate">${dupIcon}</button>
           ${totalApr > 1 ? `<button type="button" class="n8n-node-remove" onmousedown="event.stopPropagation()" onclick="event.stopPropagation();removeAprNodeById('${n.id}')" title="Remove Step">×</button>` : ''}
           <div class="n8n-node-icon" style="background:#dbeafe;color:#2563eb;">👤</div>
-          <div class="n8n-node-title">Approver ${aprIdx + 1}</div>
+          <input type="text" value="${escapeHtml(boxTitle)}" placeholder="Custom title..."
+            onmousedown="event.stopPropagation()" ontouchstart="event.stopPropagation()" onclick="event.stopPropagation()"
+            oninput="updateAprCustomLabel('${n.id}', this.value)"
+            style="width:100%;font-size:12px;font-weight:700;text-align:center;border:1px solid transparent;border-radius:6px;padding:2px 4px;margin-bottom:4px;background:transparent;color:#0f172a;"
+            onfocus="this.style.borderColor='#93c5fd';this.style.background='#f8fafc';" onblur="this.style.borderColor='transparent';this.style.background='transparent';" />
           <select class="n8n-node-select" onmousedown="event.stopPropagation()" ontouchstart="event.stopPropagation()" onclick="event.stopPropagation()" onchange="updateAprNodeUser('${n.id}', this.value)">
             ${state.users.map(u => `<option value="${u.id}" ${u.id === n.userId ? 'selected' : ''}>${escapeHtml(u.name)} (${escapeHtml(u.role)})</option>`).join('')}
           </select>
@@ -4018,7 +4023,11 @@ function renderApprovalFlowCanvas() {
           ${fourPlusPorts(n.id)}
           <button type="button" class="n8n-node-dup" onmousedown="event.stopPropagation()" onclick="event.stopPropagation();duplicateAprNode('${n.id}')" title="Duplicate">${dupIcon}</button>
           <div class="n8n-node-icon" style="background:#fef3c7;color:#d97706;">🔀</div>
-          <div class="n8n-node-title">IF Decision</div>
+          <input type="text" value="${escapeHtml(n.label || 'IF Decision')}" placeholder="Title..."
+            onmousedown="event.stopPropagation()" ontouchstart="event.stopPropagation()" onclick="event.stopPropagation()"
+            oninput="updateAprCustomLabel('${n.id}', this.value)"
+            style="width:100%;font-size:12px;font-weight:700;text-align:center;border:1px solid transparent;border-radius:6px;padding:2px 4px;background:transparent;color:#0f172a;"
+            onfocus="this.style.borderColor='#fcd34d';this.style.background='#fffbeb';" onblur="this.style.borderColor='transparent';this.style.background='transparent';" />
           <div class="n8n-node-sub">Approve / Reject</div>
         </div>
       `;
@@ -4030,7 +4039,11 @@ function renderApprovalFlowCanvas() {
           ${fourPlusPorts(n.id)}
           <button type="button" class="n8n-node-dup" onmousedown="event.stopPropagation()" onclick="event.stopPropagation();duplicateAprNode('${n.id}')" title="Duplicate">${dupIcon}</button>
           <div class="n8n-node-icon" style="width:28px;height:28px;font-size:14px;background:#dcfce7;color:#16a34a;margin-bottom:4px;">✅</div>
-          <div class="n8n-node-title" style="font-size:11.5px;">Approved</div>
+          <input type="text" value="${escapeHtml(n.label || 'Approved')}" placeholder="Title..."
+            onmousedown="event.stopPropagation()" ontouchstart="event.stopPropagation()" onclick="event.stopPropagation()"
+            oninput="updateAprCustomLabel('${n.id}', this.value)"
+            style="width:100%;font-size:11.5px;font-weight:700;text-align:center;border:1px solid transparent;border-radius:6px;padding:1px 3px;background:transparent;color:#0f172a;"
+            onfocus="this.style.borderColor='#86efac';this.style.background='#f0fdf4';" onblur="this.style.borderColor='transparent';this.style.background='transparent';" />
         </div>
       `;
     }
@@ -4040,7 +4053,11 @@ function renderApprovalFlowCanvas() {
         ${fourPlusPorts(n.id)}
         <button type="button" class="n8n-node-dup" onmousedown="event.stopPropagation()" onclick="event.stopPropagation();duplicateAprNode('${n.id}')" title="Duplicate">${dupIcon}</button>
         <div class="n8n-node-icon" style="width:28px;height:28px;font-size:14px;background:#fee2e2;color:#dc2626;margin-bottom:4px;">❌</div>
-        <div class="n8n-node-title" style="font-size:11.5px;">Rejected</div>
+        <input type="text" value="${escapeHtml(n.label || 'Rejected')}" placeholder="Title..."
+          onmousedown="event.stopPropagation()" ontouchstart="event.stopPropagation()" onclick="event.stopPropagation()"
+          oninput="updateAprCustomLabel('${n.id}', this.value)"
+          style="width:100%;font-size:11.5px;font-weight:700;text-align:center;border:1px solid transparent;border-radius:6px;padding:1px 3px;background:transparent;color:#0f172a;"
+          onfocus="this.style.borderColor='#fca5a5';this.style.background='#fef2f2';" onblur="this.style.borderColor='transparent';this.style.background='transparent';" />
       </div>
     `;
   }).join('');
@@ -4489,7 +4506,7 @@ function saveApprovalTemplate(e) {
     return {
       userId: n.userId,
       userName: u ? u.name : 'Manager',
-      taskLabel: n.kind === 'custom' ? (n.label || '').trim() : ''
+      taskLabel: (n.label || '').trim()
     };
   });
 
@@ -4585,13 +4602,14 @@ function addAprCustomNodeAtPos(kind, x, y, label = '') {
 function openApprovalDetailModal(approvalId) {
   const a = state.approvals.find(x => x.id === approvalId);
   if (!a) return;
-  const flowMatch = String(a.description || '').match(/\[(?:Template:[^|\]]+\|\s*)?Flow:\s*([^\]]+)\]/);
-  const flowSteps = flowMatch ? flowMatch[1].split('→').map(s => s.trim().replace(/^\d+\.\s*/, '')).filter(Boolean) : [a.approverName].filter(Boolean);
+  const flowSteps = parseApprovalFlowSteps(a.description, a.approverName);
   const commentsList = String(a.comment || '').split('\n').map(s => s.trim()).filter(Boolean);
   const approvedEntries = commentsList.filter(l => l.startsWith('✅ Approved by '));
 
   const timelineItemsHtml = [];
-  flowSteps.forEach((stepName, idx) => {
+  flowSteps.forEach((step, idx) => {
+    const stepName = step.name;
+    const stepTitle = step.title || a.title;
     const uObj = state.users.find(u => (u.name || '').toLowerCase() === stepName.toLowerCase()) || { name: stepName };
     const matchLine = approvedEntries.find(l => l.toLowerCase().includes('by ' + stepName.toLowerCase() + ' '));
     const rejLine = commentsList.find(l => l.startsWith('❌ Rejected by ') && l.toLowerCase().includes('by ' + stepName.toLowerCase() + ' '));
@@ -4604,12 +4622,12 @@ function openApprovalDetailModal(approvalId) {
     const bd = matchLine ? '#bbf7d0' : rejLine ? '#fecaca' : 'var(--border)';
 
     timelineItemsHtml.push(`
-      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:9px 12px;border-radius:10px;background:${bg};border:1px solid ${bd};">
-        <div class="flex" style="gap:10px;min-width:0;">
-          ${renderAvatar(uObj, 30, 12)}
-          <div style="min-width:0;">
-            <div style="font-size:13px;font-weight:700;color:#0f172a;">${idx + 1}. ${escapeHtml(stepName)}</div>
-            <div class="muted" style="font-size:11.5px;">${escapeHtml(a.title)}</div>
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:10px 12px;border-radius:10px;background:${bg};border:1px solid ${bd};">
+        <div style="min-width:0;">
+          <div style="font-size:13px;font-weight:700;color:#0f172a;margin-bottom:4px;">${escapeHtml(stepTitle)}</div>
+          <div class="flex" style="gap:8px;align-items:center;">
+            ${renderAvatar(uObj, 26, 11)}
+            <span style="font-size:12.5px;font-weight:600;color:#334155;">${idx + 1}. ${escapeHtml(stepName)}</span>
           </div>
         </div>
         <div>${statusBadge}</div>
@@ -4990,7 +5008,7 @@ async function submitNewApproval(e) {
   const firstStep = steps[0] || { userId: state.users[0]?.id || '', userName: state.users[0]?.name || 'Manager' };
   let desc = (document.getElementById('apr-sub-desc')?.value || '').trim();
   if (steps.length > 0) {
-    const stepNames = steps.map((s, i) => `${i + 1}. ${s.userName}`).join(' → ');
+    const stepNames = steps.map((s, i) => `${i + 1}. ${s.userName}${s.taskLabel ? '::' + s.taskLabel : ''}`).join(' → ');
     desc = (desc ? desc + '\n' : '') + `[Template: ${tpl.name} | Flow: ${stepNames}]`;
   }
 
@@ -5077,13 +5095,30 @@ async function submitNewApproval(e) {
   }
 }
 
+function parseApprovalFlowSteps(rawDesc, fallbackApprover = '') {
+  const flowMatch = String(rawDesc || '').match(/\[(?:Template:[^|\]]+\|\s*)?Flow:\s*([^\]]+)\]/);
+  if (!flowMatch) {
+    return fallbackApprover ? [{ name: fallbackApprover, title: '' }] : [];
+  }
+  return flowMatch[1]
+    .split('→')
+    .map(s => s.trim().replace(/^\d+\.\s*/, ''))
+    .filter(Boolean)
+    .map(item => {
+      const sep = item.indexOf('::');
+      if (sep >= 0) {
+        return { name: item.slice(0, sep).trim(), title: item.slice(sep + 2).trim() };
+      }
+      return { name: item.trim(), title: '' };
+    });
+}
+
 function getCurrentApprovalStepName(a) {
   if (!a) return '';
-  const flowMatch = String(a.description || '').match(/\[(?:Template:[^|\]]+\|\s*)?Flow:\s*([^\]]+)\]/);
-  const flowSteps = flowMatch ? flowMatch[1].split('→').map(s => s.trim().replace(/^\d+\.\s*/, '')).filter(Boolean) : [a.approverName].filter(Boolean);
+  const flowSteps = parseApprovalFlowSteps(a.description, a.approverName);
   const lines = String(a.comment || '').split('\n').map(s => s.trim());
-  const nextStep = flowSteps.find(name => !lines.some(l => l.startsWith('✅ Approved by ') && l.toLowerCase().includes('by ' + name.toLowerCase() + ' ')));
-  return nextStep || a.approverName || '';
+  const nextStep = flowSteps.find(st => !lines.some(l => l.startsWith('✅ Approved by ') && l.toLowerCase().includes('by ' + st.name.toLowerCase() + ' ')));
+  return (nextStep && nextStep.name) || a.approverName || '';
 }
 
 function canUserDecideApproval(a) {
@@ -5202,12 +5237,11 @@ async function submitApprovalDecision(e, approvalId, decision, taskId = '') {
 
   let nextStatus = decision;
   if (decision === 'Approved' && a) {
-    const flowMatch = String(a.description || '').match(/\[(?:Template:[^|\]]+\|\s*)?Flow:\s*([^\]]+)\]/);
-    const flowSteps = flowMatch ? flowMatch[1].split('→').map(s => s.trim().replace(/^\d+\.\s*/, '')).filter(Boolean) : [];
+    const flowSteps = parseApprovalFlowSteps(a.description, a.approverName);
     if (flowSteps.length > 1) {
       const lines = fullComment.split('\n').map(s => s.trim());
-      const doneCount = flowSteps.filter(name =>
-        lines.some(l => l.startsWith('✅ Approved by ') && l.toLowerCase().includes('by ' + name.toLowerCase() + ' '))
+      const doneCount = flowSteps.filter(st =>
+        lines.some(l => l.startsWith('✅ Approved by ') && l.toLowerCase().includes('by ' + st.name.toLowerCase() + ' '))
       ).length;
       if (doneCount < flowSteps.length) {
         nextStatus = 'Pending';
