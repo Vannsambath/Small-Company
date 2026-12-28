@@ -605,16 +605,33 @@ tr:hover td { background: #fafbfd; }
   border-radius: 0; display: flex; flex-direction: column;
 }
 .modal.modal-fullscreen .modal-body {
-  flex: 1; overflow-y: auto; display: flex; flex-direction: column; padding: 14px;
+  flex: 1; overflow: hidden; display: flex; flex-direction: column; padding: 12px;
 }
 .modal.modal-fullscreen form {
-  flex: 1; display: flex; flex-direction: column; min-height: 0; gap: 10px;
+  flex: 1; display: flex; flex-direction: column; min-height: 0; height: 100%;
 }
 .modal.modal-fullscreen .n8n-studio {
-  flex: 1; min-height: 0;
+  flex: 1; min-height: 0; height: 100%; position: relative;
 }
-.modal.modal-fullscreen .n8n-flow-canvas { min-height: 100%; max-height: none; margin-bottom: 0; }
-.modal.modal-fullscreen .n8n-palette { max-height: 100%; }
+.modal.modal-fullscreen .n8n-flow-canvas { height: 100%; min-height: 100%; max-height: 100%; margin-bottom: 0; }
+.modal.modal-fullscreen .n8n-palette { height: 100%; max-height: 100%; }
+.n8n-floating-inspector {
+  position: absolute;
+  left: 14px;
+  right: 246px;
+  bottom: 14px;
+  z-index: 20;
+  background: rgba(255, 255, 255, 0.97);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1.5px solid #bfdbfe;
+  border-radius: 14px;
+  padding: 10px 14px;
+  box-shadow: 0 12px 30px rgba(15, 23, 42, 0.16);
+}
+@media (max-width: 760px) {
+  .n8n-floating-inspector { right: 14px; }
+}
 .modal-header { padding: 14px 18px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; position: sticky; top: 0; background: var(--surface); }
 .modal-body { padding: 18px; }
 
