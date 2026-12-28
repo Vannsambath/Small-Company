@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.64.0';
-const APP_UPDATED_AT = '2026-12-28 22:33';
+const APP_VERSION = 'v1.65.0';
+const APP_UPDATED_AT = '2026-12-28 22:38';
 
 const IMAGE_UPLOAD_MAX_DIM = 1200;
 const IMAGE_UPLOAD_QUALITY = 0.82;
@@ -4663,7 +4663,7 @@ function openApprovalDetailModal(approvalId) {
   const commentsList = String(a.comment || '').split('\n').map(s => s.trim()).filter(Boolean);
   const approvedEntries = commentsList.filter(l => l.startsWith('✅ Approved by '));
 
-  const timelineItemsHtml = [];
+  const activityItemsHtml = [];
   flowSteps.forEach((step, idx) => {
     const stepName = step.name;
     const stepTitle = step.title || a.title;
@@ -4682,7 +4682,7 @@ function openApprovalDetailModal(approvalId) {
     const bg = matchLine ? '#f0fdf4' : rejLine ? '#fef2f2' : '#f8fafc';
     const bd = matchLine ? '#bbf7d0' : rejLine ? '#fecaca' : 'var(--border)';
 
-    timelineItemsHtml.push(`
+    activityItemsHtml.push(`
       <div style="display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:10px 12px;border-radius:10px;background:${bg};border:1px solid ${bd};">
         <div style="min-width:0;flex:1;">
           <div style="font-size:13px;font-weight:700;color:#0f172a;margin-bottom:4px;">${escapeHtml(stepTitle)}</div>
@@ -4690,13 +4690,14 @@ function openApprovalDetailModal(approvalId) {
             ${renderAvatar(uObj, 26, 11)}
             <span style="font-size:12.5px;font-weight:600;color:#334155;">${idx + 1}. ${escapeHtml(stepName)}</span>
           </div>
-          ${decisionNote ? `<div style="margin-top:6px;padding:6px 10px;border-radius:8px;background:rgba(255,255,255,0.85);border:1px solid ${bd};font-size:12.5px;color:#0f172a;">💬 ${escapeHtml(decisionNote)}</div>` : ''}
+          ${decisionNote ? `<div style="margin-top:6px;padding:6px 10px;border-radius:8px;background:rgba(255,255,255,0.85);border:1px solid ${bd};font-size:12.5px;color:#0f172a;">💬 ${highlightMentionsHtml(decisionNote)}</div>` : ''}
         </div>
         <div>${statusBadge}</div>
       </div>
     `);
   });
 
+  const commentItemsHtml = [];
   const extraComments = commentsList.filter(l => !l.startsWith('✅ Approved by ') && !l.startsWith('❌ Rejected by '));
   extraComments.forEach(line => {
     const fileMarker = '__CMT_FILE__:';
@@ -4713,7 +4714,7 @@ function openApprovalDetailModal(approvalId) {
         }
       } catch (e) {}
     }
-    timelineItemsHtml.push(`<div style="padding:8px 12px;border-radius:10px;background:#eff6ff;border:1px solid #bfdbfe;color:#0f172a;font-size:13px;font-weight:500;"><div>${escapeHtml(textPart)}</div>${fileHtml}</div>`);
+    commentItemsHtml.push(`<div style="padding:8px 12px;border-radius:10px;background:#eff6ff;border:1px solid #bfdbfe;color:#0f172a;font-size:13px;font-weight:500;"><div>${highlightMentionsHtml(textPart)}</div>${fileHtml}</div>`);
   });
 
   window._aprCommentPendingFile = null;
@@ -4739,9 +4740,9 @@ function openApprovalDetailModal(approvalId) {
         </div>
       </div>
 
-      <div style="border-top:1px solid var(--border);padding-top:12px;">
-        <div class="flex-between" style="flex-wrap:wrap;gap:8px;margin-bottom:8px;">
-          <div style="font-size:12.5px;font-weight:700;color:#0f172a;">💬 Approval Activity &amp; Comments (${timelineItemsHtml.length})</div>
+      <div style="border:1px solid var(--border);border-radius:12px;padding:12px;background:#fff;">
+        <div class="flex-between" style="flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+          <div style="font-size:12.5px;font-weight:700;color:#0f172a;">📋 Approval Activity (${activityItemsHtml.length})</div>
           ${canUserDecideApproval(a) ? `
             <div class="flex" style="gap:6px;">
               <button type="button" class="btn btn-success btn-sm" onclick="decideApproval('${a.id}','Approved')">✅ Approve</button>
@@ -4749,16 +4750,26 @@ function openApprovalDetailModal(approvalId) {
             </div>
           ` : ''}
         </div>
+        <div style="display:flex;flex-direction:column;gap:6px;">
+          ${activityItemsHtml.join('')}
+        </div>
+      </div>
+
+      <div style="border:1px solid var(--border);border-radius:12px;padding:12px;background:#fff;">
+        <div style="font-size:12.5px;font-weight:700;color:#0f172a;margin-bottom:8px;">💬 Comments (${commentItemsHtml.length})</div>
         <div id="apr-comments-feed" style="display:flex;flex-direction:column;gap:6px;margin-bottom:10px;">
-          ${timelineItemsHtml.join('')}
+          ${commentItemsHtml.length ? commentItemsHtml.join('') : '<div class="muted" style="font-size:12.5px;">No comments yet.</div>'}
         </div>
         <div id="apr-cmt-file-chip" class="hidden" style="margin-bottom:6px;"></div>
-        <form class="flex" style="gap:8px;align-items:center;" onsubmit="postApprovalComment(event, '${a.id}')">
-          <input type="file" id="apr-cmt-file-input" class="hidden" onchange="onApprovalCommentFileSelect(event)" />
-          <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('apr-cmt-file-input').click()" title="Attach File" style="border-radius:10px;padding:8px 11px;">📎</button>
-          <input type="text" id="apr-comment-input" placeholder="Write a comment..." style="flex:1;padding:8px 12px;border:1px solid var(--border);border-radius:10px;font-size:13.5px;outline:none;" />
-          <button type="submit" id="apr-cmt-post-btn" class="btn btn-primary btn-sm" style="border-radius:10px;padding:8px 16px;">Post</button>
-        </form>
+        <div style="position:relative;">
+          <div id="apr-cmt-mention-list" class="hidden" style="position:absolute;left:0;right:0;bottom:100%;margin-bottom:4px;z-index:60;background:#fff;border:1px solid var(--border);border-radius:10px;box-shadow:0 10px 24px rgba(15,23,42,0.14);max-height:180px;overflow-y:auto;"></div>
+          <form class="flex" style="gap:8px;align-items:center;" onsubmit="postApprovalComment(event, '${a.id}')">
+            <input type="file" id="apr-cmt-file-input" class="hidden" onchange="onApprovalCommentFileSelect(event)" />
+            <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('apr-cmt-file-input').click()" title="Attach File" style="border-radius:10px;padding:8px 11px;">📎</button>
+            <input type="text" id="apr-comment-input" oninput="handleStaffMentionInput(this, 'apr-cmt-mention-list')" placeholder="Write a comment... (type @ to mention staff)" style="flex:1;padding:8px 12px;border:1px solid var(--border);border-radius:10px;font-size:13.5px;outline:none;" />
+            <button type="submit" id="apr-cmt-post-btn" class="btn btn-primary btn-sm" style="border-radius:10px;padding:8px 16px;">Post</button>
+          </form>
+        </div>
       </div>
     </div>
   `, true);
@@ -4973,9 +4984,12 @@ function autoResizeTextarea(el) {
   el.style.overflowY = el.scrollHeight > maxH ? 'auto' : 'hidden';
 }
 
-function onApprovalDescInput(el) {
-  autoResizeTextarea(el);
-  const box = document.getElementById('apr-mention-list');
+function highlightMentionsHtml(text) {
+  return escapeHtml(String(text || '')).replace(/@([A-Za-z0-9_.\- ]+?)(?=\s|$|,|\.)/g, '<span style="color:#2563eb;font-weight:700;">@$1</span>');
+}
+
+function handleStaffMentionInput(el, boxId) {
+  const box = document.getElementById(boxId);
   if (!el || !box) return;
   const pos = el.selectionStart || 0;
   const before = el.value.slice(0, pos);
@@ -4990,8 +5004,9 @@ function onApprovalDescInput(el) {
     box.classList.add('hidden');
     return;
   }
-  box.innerHTML = matches.slice(0, 6).map(u => `
-    <button type="button" onclick="insertApprovalMention('${escapeHtml(u.name)}')" style="width:100%;border:none;background:transparent;padding:7px 10px;text-align:left;cursor:pointer;display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--border);">
+  const inputId = el.id;
+  box.innerHTML = matches.slice(0, 8).map(u => `
+    <button type="button" onclick="insertStaffMention('${escapeHtml(inputId)}','${escapeHtml(boxId)}','${escapeHtml(u.name)}')" style="width:100%;border:none;background:transparent;padding:7px 10px;text-align:left;cursor:pointer;display:flex;align-items:center;gap:8px;border-bottom:1px solid var(--border);">
       ${renderAvatar(u, 24, 10)}
       <strong style="font-size:13px;">${escapeHtml(u.name)}</strong>
       <span class="muted" style="font-size:11.5px;">${escapeHtml(u.role)}</span>
@@ -5000,18 +5015,27 @@ function onApprovalDescInput(el) {
   box.classList.remove('hidden');
 }
 
-function insertApprovalMention(name) {
-  const el = document.getElementById('apr-sub-desc');
-  const box = document.getElementById('apr-mention-list');
+function insertStaffMention(inputId, boxId, name) {
+  const el = document.getElementById(inputId);
+  const box = document.getElementById(boxId);
   if (!el) return;
   const pos = el.selectionStart || el.value.length;
   const before = el.value.slice(0, pos).replace(/@([^\s@]*)$/, '@' + name + ' ');
   const after = el.value.slice(pos);
   el.value = before + after;
-  autoResizeTextarea(el);
+  if (el.tagName === 'TEXTAREA') autoResizeTextarea(el);
   if (box) box.classList.add('hidden');
   el.focus();
   el.setSelectionRange(before.length, before.length);
+}
+
+function onApprovalDescInput(el) {
+  autoResizeTextarea(el);
+  handleStaffMentionInput(el, 'apr-mention-list');
+}
+
+function insertApprovalMention(name) {
+  insertStaffMention('apr-sub-desc', 'apr-mention-list', name);
 }
 
 function openNewApprovalModal() {
@@ -5182,9 +5206,10 @@ function openApprovalDecisionModal(approvalId, decision, taskId = '') {
       <div style="font-size:13px;color:var(--text-muted);">
         You are about to mark <strong>${escapeHtml(a.title)}</strong> as <strong style="color:${isApprove ? '#16a34a' : '#dc2626'};">${escapeHtml(decision)}</strong>.
       </div>
-      <div>
-        <label style="display:block;font-size:12.5px;font-weight:700;margin-bottom:5px;">Comment (Optional)</label>
-        <textarea id="apr-decision-note" rows="3" placeholder="Write a comment..." oninput="autoResizeTextarea(this)" style="width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:10px;font-size:13.5px;resize:none;"></textarea>
+      <div style="position:relative;">
+        <label style="display:block;font-size:12.5px;font-weight:700;margin-bottom:5px;">Comment (Optional — type @ to mention staff)</label>
+        <textarea id="apr-decision-note" rows="3" placeholder="Write a comment... (type @name to mention staff)" oninput="autoResizeTextarea(this);handleStaffMentionInput(this,'apr-decision-mention-list');" style="width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:10px;font-size:13.5px;resize:none;"></textarea>
+        <div id="apr-decision-mention-list" class="hidden" style="position:absolute;left:0;right:0;top:100%;z-index:60;background:#fff;border:1px solid var(--border);border-radius:10px;box-shadow:0 10px 24px rgba(15,23,42,0.14);max-height:180px;overflow-y:auto;"></div>
       </div>
       <div>
         <div class="flex-between" style="margin-bottom:6px;">
