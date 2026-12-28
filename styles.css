@@ -338,6 +338,19 @@ tr:hover td { background: #fafbfd; }
   padding: 10px 14px; border-top: 1px solid var(--border); background: #eff6ff;
   display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-shrink: 0;
 }
+.chat-reply-bar {
+  padding: 8px 14px; border-top: 1px solid var(--border); background: #f8fafc;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-shrink: 0;
+  border-left: 4px solid #2563eb;
+}
+.msg-reply-quote {
+  padding: 6px 10px; border-radius: 10px; margin-bottom: 6px; font-size: 12.5px;
+  border-left: 3px solid #2563eb; background: rgba(15, 23, 42, 0.08); cursor: pointer;
+}
+.msg-bubble.mine .msg-reply-quote {
+  border-left-color: rgba(255, 255, 255, 0.85); background: rgba(255, 255, 255, 0.16);
+}
+.msg-bubble.msg-flash { outline: 3px solid #f59e0b; outline-offset: 2px; }
 .msg-meta { font-size: 11px; margin-bottom: 3px; opacity: 0.8; display: flex; gap: 8px; }
 .chat-input-bar { padding: 8px 10px; border-top: 1px solid var(--border); display: flex; align-items: center; gap: 6px; background: var(--surface); flex-shrink: 0; }
 .chat-msg-pill { flex: 1; min-width: 0; display: flex; align-items: center; background: #f1f5f9; border: 1px solid var(--border); border-radius: 999px; padding: 2px 4px 2px 12px; gap: 4px; }

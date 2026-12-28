@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.31.0';
-const APP_UPDATED_AT = '2026-12-28 08:05';
+const APP_VERSION = 'v1.32.0';
+const APP_UPDATED_AT = '2026-12-28 09:22';
 
 const DEFAULT_SHEET_URL = 'https://script.google.com/macros/s/AKfycbyO6q3Fdm6kZ3ot23udem_y5jMmKvm_2-58eynnyyVHHmCSckmgQqLufpdeKVZD7fV6/exec';
 
@@ -1740,6 +1740,7 @@ function renderChat() {
         if (md.type === 'file') return '📎 ' + (md.fileName || 'File');
         if (md.type === 'location') return '📍 Location';
         if (md.type === 'bigEmoji') return md.emoji || '👍';
+        if (md.type === 'reply') return md.text || 'Reply';
       } catch (e) {}
     }
     return raw;
@@ -1870,7 +1871,7 @@ function renderChat() {
               : '';
 
             const bubbleHtml = `
-              <div class="msg-bubble ${isMine ? 'mine' : ''} ${isDeleted ? 'deleted' : ''} ${isBigEmoji ? 'big-emoji-bubble' : ''} ${isSelected ? 'msg-selected' : ''}"
+              <div id="chat-msg-${m.id}" class="msg-bubble ${isMine ? 'mine' : ''} ${isDeleted ? 'deleted' : ''} ${isBigEmoji ? 'big-emoji-bubble' : ''} ${isSelected ? 'msg-selected' : ''}"
                 oncontextmenu="onMsgContextMenu(event, '${m.id}')" ontouchstart="onMsgTouchStart(event, '${m.id}')" ontouchmove="onMsgTouchMove(event)" ontouchend="onMsgTouchEnd()" ontouchcancel="onMsgTouchEnd()" onclick="onMsgBubbleClick(event, '${m.id}')">
                 <div>${renderChatMessageBody(m)}</div>
               </div>`;
@@ -1914,6 +1915,13 @@ function renderChat() {
           ].map(em =>
             `<button type="button" class="emoji-btn" onclick="insertChatEmoji('${em}')">${em}</button>`
           ).join('')}
+        </div>
+        <div id="chat-reply-bar" class="chat-reply-bar ${state.replyToMsg ? '' : 'hidden'}">
+          <div style="min-width:0;flex:1;">
+            <div style="font-size:12px;font-weight:700;color:#2563eb;">↩ Replying to ${escapeHtml(state.replyToMsg ? state.replyToMsg.senderName : '')}</div>
+            <div class="muted" style="font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(state.replyToMsg ? state.replyToMsg.previewText : '')}</div>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" onclick="cancelReplyToMsg()" title="Cancel Reply">✕</button>
         </div>
         ${state.chatSelectMode ? (() => {
           const selectedMsgs = roomMessages.filter(m => (state.selectedMsgIds || []).includes(m.id));
@@ -2387,6 +2395,68 @@ function scrollChatToBottom(moveScroll = true) {
   });
 }
 
+function getReplyPreviewText(m) {
+  if (!m) return '';
+  const raw = String(m.text || '');
+  if (raw === '__DELETED__') return 'Deleted file';
+  if (raw.startsWith('__MEDIA__:')) {
+    try {
+      const md = JSON.parse(raw.slice(10));
+      if (md.type === 'image') return '📷 Photo';
+      if (md.type === 'video') return '🎥 Video';
+      if (md.type === 'voice') return '🎤 Voice message';
+      if (md.type === 'file') return '📎 ' + (md.fileName || 'File');
+      if (md.type === 'location') return '📍 Location';
+      if (md.type === 'bigEmoji') return md.emoji || '👍';
+      if (md.type === 'reply') return md.text || 'Message';
+    } catch (e) {}
+  }
+  return raw;
+}
+
+function updateReplyBarUi() {
+  const bar = document.getElementById('chat-reply-bar');
+  if (!bar) return;
+  if (!state.replyToMsg) {
+    bar.classList.add('hidden');
+    return;
+  }
+  bar.classList.remove('hidden');
+  bar.innerHTML = `
+    <div style="min-width:0;flex:1;">
+      <div style="font-size:12px;font-weight:700;color:#2563eb;">↩ Replying to ${escapeHtml(state.replyToMsg.senderName)}</div>
+      <div class="muted" style="font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(state.replyToMsg.previewText)}</div>
+    </div>
+    <button type="button" class="btn btn-ghost btn-sm" onclick="cancelReplyToMsg()" title="Cancel Reply">✕</button>
+  `;
+}
+
+function replyToMessage(msgId) {
+  const m = state.messages.find(x => x.id === msgId);
+  if (!m || String(m.text || '') === '__DELETED__') return;
+  state.replyToMsg = {
+    id: m.id,
+    senderName: m.senderName || 'User',
+    previewText: getReplyPreviewText(m).slice(0, 120)
+  };
+  updateReplyBarUi();
+  const inp = document.getElementById('chat-message-input');
+  if (inp) inp.focus();
+}
+
+function cancelReplyToMsg() {
+  state.replyToMsg = null;
+  updateReplyBarUi();
+}
+
+function scrollToChatMsg(msgId) {
+  const el = document.getElementById('chat-msg-' + msgId);
+  if (!el) return;
+  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  el.classList.add('msg-flash');
+  setTimeout(() => el.classList.remove('msg-flash'), 1400);
+}
+
 function renderChatMessageBody(m) {
   const raw = String(m.text || '');
   if (raw === '__DELETED__') {
@@ -2395,11 +2465,20 @@ function renderChatMessageBody(m) {
   if (raw.startsWith('__MEDIA__:')) {
     try {
       const media = JSON.parse(raw.slice(10));
+      const quoteHtml = media.replyTo ? `
+        <div class="msg-reply-quote" onclick="event.stopPropagation();scrollToChatMsg('${escapeHtml(media.replyTo.id || '')}')">
+          <div style="font-weight:700;font-size:11.5px;">↩ ${escapeHtml(media.replyTo.senderName || 'User')}</div>
+          <div style="opacity:0.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(media.replyTo.previewText || '')}</div>
+        </div>
+      ` : '';
+      if (media.type === 'reply') {
+        return `${quoteHtml}<div>${escapeHtml(media.text || '')}</div>`;
+      }
       const cap = media.caption ? `<div style="margin-bottom:4px;">${escapeHtml(media.caption)}</div>` : '';
       const rawUrl = media.url || media.data || '';
       const src = (window._localMediaCache && window._localMediaCache[rawUrl]) || rawUrl;
       if (media.type === 'image') {
-        return `${cap}<img src="${src}" class="chat-media-img" alt="Image" onclick="openMediaFullModal('image','${src}')" />`;
+        return `${quoteHtml}${cap}<img src="${src}" class="chat-media-img" alt="Image" onclick="openMediaFullModal('image','${src}')" />`;
       }
       if (media.type === 'video') {
         const localSrc = window._localMediaCache && window._localMediaCache[rawUrl];
@@ -2521,6 +2600,10 @@ function openMsgContextMenu(x, y, msgId) {
   menu.id = 'chat-msg-context-menu';
   menu.className = 'chat-context-menu';
   menu.innerHTML = `
+    ${!isDeleted ? `<button type="button" class="chat-context-item" onclick="closeMsgContextMenu();replyToMessage('${msg.id}')">
+      <span class="chat-context-icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg></span>
+      <span>Reply</span>
+    </button>` : ''}
     ${!isDeleted ? `<button type="button" class="chat-context-item" onclick="closeMsgContextMenu();openForwardModal(['${msg.id}'])">
       <span class="chat-context-icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 17 20 12 15 7"/><path d="M4 18v-2a4 4 0 0 1 4-4h12"/></svg></span>
       <span>Forward</span>
@@ -3329,13 +3412,20 @@ async function handleSendMessage(e) {
   if (!text || !state.activeRoomId) return;
   input.value = '';
   onChatInputChange();
+  const replyPayload = state.replyToMsg ? '__MEDIA__:' + JSON.stringify({
+    type: 'reply',
+    replyTo: state.replyToMsg,
+    text
+  }) : text;
+  state.replyToMsg = null;
+  updateReplyBarUi();
   const res = await apiRequest('sendMessage', {
     companyId: state.user.companyId,
     roomId: state.activeRoomId,
     senderId: state.user.id,
     senderName: state.user.name,
     senderRole: state.user.role,
-    text
+    text: replyPayload
   });
   if (res.ok) {
     state.messages.push(res.message);
