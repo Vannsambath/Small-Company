@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.51.0';
-const APP_UPDATED_AT = '2026-12-28 16:55';
+const APP_VERSION = 'v1.52.0';
+const APP_UPDATED_AT = '2026-12-28 17:04';
 
 if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
   window.addEventListener('load', () => {
@@ -3547,11 +3547,15 @@ function renderWork() {
             </tr>
           </thead>
           <tbody>
-            ${list.length === 0 ? '<tr><td colspan="7" class="muted">No tasks found.</td></tr>' : list.map(t => `
+            ${list.length === 0 ? '<tr><td colspan="7" class="muted">No tasks found.</td></tr>' : list.map(t => {
+              const aprMatch = String(t.description || '').match(/\[ApprovalId:([^\]]+)\]/);
+              const aprId = aprMatch ? aprMatch[1] : '';
+              const cleanDesc = String(t.description || '').replace(/\[ApprovalId:[^\]]+\]\n?/g, '');
+              return `
               <tr>
                 <td>
                   <strong>${escapeHtml(t.title)}</strong>
-                  <div class="muted">${escapeHtml(t.description)}</div>
+                  ${renderApprovalDescription(cleanDesc)}
                 </td>
                 <td>${escapeHtml(t.assigneeName)}</td>
                 <td>${escapeHtml(t.department)}</td>
@@ -3559,14 +3563,20 @@ function renderWork() {
                 <td>${escapeHtml(t.dueDate || '-')}</td>
                 <td><span class="badge ${t.status === 'Completed' ? 'badge-green' : t.status === 'In Progress' ? 'badge-blue' : 'badge-yellow'}">${escapeHtml(t.status)}</span></td>
                 <td>
+                  ${aprId && t.status !== 'Completed' ? `
+                    <div class="flex" style="gap:6px;">
+                      <button type="button" class="btn btn-success btn-sm" onclick="decideApprovalFromWork('${t.id}','${escapeHtml(aprId)}','Approved')">Approve</button>
+                      <button type="button" class="btn btn-danger btn-sm" onclick="decideApprovalFromWork('${t.id}','${escapeHtml(aprId)}','Rejected')">Reject</button>
+                    </div>
+                  ` : `
                   <select onchange="changeTaskStatus('${t.id}', this.value)" style="padding:4px 8px;border-radius:6px;border:1px solid var(--border);">
                     <option ${t.status === 'Pending' ? 'selected' : ''}>Pending</option>
                     <option ${t.status === 'In Progress' ? 'selected' : ''}>In Progress</option>
                     <option ${t.status === 'Completed' ? 'selected' : ''}>Completed</option>
-                  </select>
+                  </select>`}
                 </td>
               </tr>
-            `).join('')}
+            `; }).join('')}
           </tbody>
         </table>
       </div>
@@ -3662,10 +3672,10 @@ function renderApprovals() {
       <div class="table-wrap">
         <table>
           <thead>
-            <tr><th>Type</th><th>Title &amp; Details</th><th>Amount</th><th>Requester</th><th>Approver</th><th>Status</th><th>Action</th></tr>
+            <tr><th>Type</th><th>Title &amp; Details</th><th>Amount</th><th>Requester</th><th>Approver</th><th>Status</th></tr>
           </thead>
           <tbody>
-            ${list.length === 0 ? '<tr><td colspan="7" class="muted">No approvals in this view.</td></tr>' : list.map(a => `
+            ${list.length === 0 ? '<tr><td colspan="6" class="muted">No approvals in this view.</td></tr>' : list.map(a => `
               <tr>
                 <td><span class="badge badge-purple">${escapeHtml(a.type)}</span></td>
                 <td>
@@ -3677,14 +3687,6 @@ function renderApprovals() {
                 <td>${escapeHtml(a.requesterName)}</td>
                 <td>${escapeHtml(a.approverName)}</td>
                 <td><span class="badge ${a.status === 'Approved' ? 'badge-green' : a.status === 'Rejected' ? 'badge-red' : 'badge-yellow'}">${escapeHtml(a.status)}</span></td>
-                <td>
-                  ${a.status === 'Pending' ? `
-                    <div class="flex">
-                      <button class="btn btn-success btn-sm" onclick="decideApproval('${a.id}','Approved')">Approve</button>
-                      <button class="btn btn-danger btn-sm" onclick="decideApproval('${a.id}','Rejected')">Reject</button>
-                    </div>
-                  ` : '<span class="muted">Closed</span>'}
-                </td>
               </tr>
             `).join('')}
           </tbody>
@@ -4741,11 +4743,46 @@ async function submitNewApproval(e) {
   if (res.ok) {
     window._aprPendingFiles = [];
     state.approvals.unshift(res.approval);
+
+    const targetUsers = new Map();
+    steps.forEach(s => {
+      const u = state.users.find(x => x.id === s.userId);
+      if (u) targetUsers.set(u.id, u);
+    });
+    const rawTextOnly = String(document.getElementById('apr-sub-desc')?.value || '');
+    state.users.forEach(u => {
+      if (u.name && rawTextOnly.toLowerCase().includes('@' + u.name.toLowerCase())) {
+        targetUsers.set(u.id, u);
+      }
+    });
+
+    for (const u of targetUsers.values()) {
+      try {
+        const tRes = await apiRequest('createTask', {
+          companyId: state.user.companyId,
+          title: `[Approval] ${res.approval.title}`,
+          description: `[ApprovalId:${res.approval.id}]\n${desc}`,
+          assigneeId: u.id,
+          assigneeName: u.name,
+          department: u.department || 'Operations',
+          priority: 'High',
+          status: 'Pending',
+          createdBy: state.user.name
+        });
+        if (tRes && tRes.ok && tRes.task) state.tasks.unshift(tRes.task);
+      } catch (err) {}
+    }
+
     closeModal();
     updateBadges();
     renderCurrentPage();
-    showToast('Approval submitted!', 'success');
+    showToast('Approval submitted & sent to Work & Tasks!', 'success');
   }
+}
+
+async function decideApprovalFromWork(taskId, approvalId, decision) {
+  await decideApproval(approvalId, decision);
+  await changeTaskStatus(taskId, 'Completed');
 }
 
 async function decideApproval(approvalId, decision) {
