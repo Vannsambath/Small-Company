@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.35.0';
-const APP_UPDATED_AT = '2026-12-28 13:45';
+const APP_VERSION = 'v1.36.0';
+const APP_UPDATED_AT = '2026-12-28 13:48';
 
 if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
   window.addEventListener('load', () => {
@@ -873,17 +873,19 @@ function savePermissionFlag(key, val) {
 
 async function getPermissionState(name) {
   const key = name === 'microphone' ? 'mic' : 'geo';
-  const saved = getSavedPermissions();
+  if (state.permGranted && state.permGranted[key]) return 'granted';
   try {
     if (navigator.permissions && navigator.permissions.query) {
       const res = await navigator.permissions.query({ name });
-      savePermissionFlag(key, res.state === 'granted');
-      if (state.permGranted) state.permGranted[key] = (res.state === 'granted');
+      if (res.state === 'granted') {
+        savePermissionFlag(key, true);
+        state.permGranted = state.permGranted || { mic: false, geo: false };
+        state.permGranted[key] = true;
+      }
       return res.state; // 'granted' | 'prompt' | 'denied'
     }
   } catch (e) {}
-  if (state.permGranted && state.permGranted[key]) return 'granted';
-  return saved[key] ? 'granted' : 'prompt';
+  return 'prompt';
 }
 
 async function checkRequiredPermissions() {
