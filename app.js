@@ -5,8 +5,32 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.56.0';
-const APP_UPDATED_AT = '2026-12-28 21:18';
+const APP_VERSION = 'v1.60.0';
+const APP_UPDATED_AT = '2026-12-28 22:02';
+
+const IMAGE_UPLOAD_MAX_DIM = 1200;
+const IMAGE_UPLOAD_QUALITY = 0.82;
+
+function compressImageDataUrl(dataUrl, maxDim = IMAGE_UPLOAD_MAX_DIM, quality = IMAGE_UPLOAD_QUALITY) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      let w = img.width, h = img.height;
+      if (w > maxDim || h > maxDim) {
+        const ratio = Math.min(maxDim / w, maxDim / h);
+        w = Math.round(w * ratio);
+        h = Math.round(h * ratio);
+      }
+      const c = document.createElement('canvas');
+      c.width = w;
+      c.height = h;
+      c.getContext('2d').drawImage(img, 0, 0, w, h);
+      resolve(c.toDataURL('image/jpeg', quality));
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
+}
 
 if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
   window.addEventListener('load', () => {
@@ -1259,7 +1283,7 @@ async function syncFromBackend(notify = false, section = '') {
 
 function updateBadges() {
   const pendingTasks = state.tasks.filter(t => t.status === 'Pending').length;
-  const pendingApprovals = state.approvals.filter(a => a.status === 'Pending').length;
+  const pendingApprovals = state.approvals.filter(a => canUserDecideApproval(a)).length;
   const activeOrders = state.saleOrders.filter(o => o.stage !== 'Completed').length;
   const lowStock = state.products.filter(p => Number(p.stock) <= Number(p.reorderLevel)).length;
 
@@ -3285,23 +3309,10 @@ function handleChatMediaSelect(e) {
   if (document.getElementById('chat-message-input')) document.getElementById('chat-message-input').value = '';
 
   const reader = new FileReader();
-  reader.onload = () => {
+  reader.onload = async () => {
     if (file.type.startsWith('image/')) {
-      const img = new Image();
-      img.onload = () => {
-        const maxDim = 1600;
-        let w = img.width, h = img.height;
-        if (w > maxDim || h > maxDim) {
-          const ratio = Math.min(maxDim / w, maxDim / h);
-          w = Math.round(w * ratio); h = Math.round(h * ratio);
-        }
-        const canvas = document.createElement('canvas');
-        canvas.width = w; canvas.height = h;
-        canvas.getContext('2d').drawImage(img, 0, 0, w, h);
-        const compressed = canvas.toDataURL('image/jpeg', 0.85);
-        sendMediaMessage('image', compressed, caption, file.name, 'image/jpeg');
-      };
-      img.src = reader.result;
+      const compressed = await compressImageDataUrl(reader.result);
+      sendMediaMessage('image', compressed, caption, file.name, 'image/jpeg');
     } else if (file.type.startsWith('video/')) {
       sendMediaMessage('video', reader.result, caption, file.name, file.type);
     } else {
@@ -3656,7 +3667,14 @@ async function submitNewTask(e) {
 
 function renderApprovals() {
   const filters = ['Pending', 'Approved', 'Rejected', 'All'];
-  const list = state.approvals.filter(a => state.approvalFilter === 'All' || a.status === state.approvalFilter);
+  const me = String(state.user?.name || '').trim().toLowerCase();
+  const list = state.approvals.filter(a => {
+    if (state.approvalFilter === 'All') return true;
+    if (state.approvalFilter === 'Pending') {
+      return a.status === 'Pending' && getCurrentApprovalStepName(a).trim().toLowerCase() === me;
+    }
+    return a.status === state.approvalFilter;
+  });
   const templates = getApprovalTemplates();
 
   return `
@@ -3672,10 +3690,10 @@ function renderApprovals() {
       <div class="table-wrap">
         <table>
           <thead>
-            <tr><th>Type</th><th>Title &amp; Details</th><th>Amount</th><th>Requester</th><th>Approver</th><th>Status</th></tr>
+            <tr><th>Type</th><th>Title &amp; Details</th><th>Amount</th><th>Requester</th><th>Approver</th><th>Status</th><th>Action</th></tr>
           </thead>
           <tbody>
-            ${list.length === 0 ? '<tr><td colspan="6" class="muted">No approvals in this view.</td></tr>' : list.map(a => {
+            ${list.length === 0 ? '<tr><td colspan="7" class="muted">No approvals in this view.</td></tr>' : list.map(a => {
               const raw = String(a.description || '');
               const markerIdx = raw.indexOf('\n__APR_FILES__:');
               const textOnly = (markerIdx >= 0 ? raw.slice(0, markerIdx) : raw).replace(/\s+/g, ' ').trim();
@@ -3683,6 +3701,7 @@ function renderApprovals() {
               if (markerIdx >= 0) {
                 try { fileCount = JSON.parse(raw.slice(markerIdx + '\n__APR_FILES__:'.length)).length; } catch (e) {}
               }
+              const canAct = canUserDecideApproval(a);
               return `
               <tr onclick="openApprovalDetailModal('${a.id}')" style="cursor:pointer;" title="Click to view full details">
                 <td><span class="badge badge-purple">${escapeHtml(a.type)}</span></td>
@@ -3693,8 +3712,16 @@ function renderApprovals() {
                 </td>
                 <td><strong>${formatMoney(a.amount)}</strong></td>
                 <td>${escapeHtml(a.requesterName)}</td>
-                <td>${escapeHtml(a.approverName)}</td>
+                <td>${escapeHtml(getCurrentApprovalStepName(a) || a.approverName)}</td>
                 <td><span class="badge ${a.status === 'Approved' ? 'badge-green' : a.status === 'Rejected' ? 'badge-red' : 'badge-yellow'}">${escapeHtml(a.status)}</span></td>
+                <td onclick="event.stopPropagation()">
+                  ${canAct ? `
+                    <div class="flex" style="gap:6px;">
+                      <button type="button" class="btn btn-success btn-sm" onclick="decideApproval('${a.id}','Approved')">Approve</button>
+                      <button type="button" class="btn btn-danger btn-sm" onclick="decideApproval('${a.id}','Rejected')">Reject</button>
+                    </div>
+                  ` : `<span class="muted" style="font-size:12px;">—</span>`}
+                </td>
               </tr>
             `; }).join('')}
           </tbody>
@@ -3966,6 +3993,24 @@ function renderApprovalFlowCanvas() {
         </div>
       `;
     }
+    if (n.kind === 'custom') {
+      return `
+        <div id="apr-node-${n.id}" class="n8n-node ${st.selectedNode === n.id ? 'active-step' : ''}" style="left:${n.x}px;top:${n.y}px;border-color:#c7d2fe;"
+          onmousedown="startAprNodeDrag(event, '${n.id}')" ontouchstart="startAprNodeDrag(event, '${n.id}')" onclick="event.stopPropagation();selectAprStudioNode('${n.id}')">
+          ${fourPlusPorts(n.id)}
+          <button type="button" class="n8n-node-dup" onmousedown="event.stopPropagation()" onclick="event.stopPropagation();duplicateAprNode('${n.id}')" title="Duplicate">${dupIcon}</button>
+          <button type="button" class="n8n-node-remove" onmousedown="event.stopPropagation()" onclick="event.stopPropagation();removeAprNodeById('${n.id}')" title="Remove">×</button>
+          <div class="n8n-node-icon" style="background:#eef2ff;color:#4f46e5;">📌</div>
+          <input type="text" value="${escapeHtml(n.label || 'Custom Task')}" placeholder="Subject / Task..."
+            onmousedown="event.stopPropagation()" ontouchstart="event.stopPropagation()" onclick="event.stopPropagation()"
+            oninput="updateAprCustomLabel('${n.id}', this.value)"
+            style="width:100%;font-size:11.5px;font-weight:700;text-align:center;border:1px solid var(--border);border-radius:6px;padding:2px 5px;margin-bottom:4px;background:#f8fafc;color:#0f172a;" />
+          <select class="n8n-node-select" onmousedown="event.stopPropagation()" ontouchstart="event.stopPropagation()" onclick="event.stopPropagation()" onchange="updateAprNodeUser('${n.id}', this.value)">
+            ${state.users.map(u => `<option value="${u.id}" ${u.id === n.userId ? 'selected' : ''}>${escapeHtml(u.name)} (${escapeHtml(u.role)})</option>`).join('')}
+          </select>
+        </div>
+      `;
+    }
     if (n.kind === 'if') {
       return `
         <div id="apr-node-${n.id}" class="n8n-node ${st.selectedNode === n.id ? 'active-step' : ''}" style="left:${n.x}px;top:${n.y}px;"
@@ -4083,13 +4128,14 @@ function duplicateAprNode(nodeId) {
     kind: copyKind,
     x: src.x + 28,
     y: src.y + 118,
-    userId: src.userId || state.users[0]?.id || ''
+    userId: src.userId || state.users[0]?.id || '',
+    label: src.label || ''
   });
   refreshAprStudio();
 }
 
 function startAprNodeDrag(e, nodeId) {
-  if (e.target && ['SELECT', 'OPTION', 'BUTTON'].includes(e.target.tagName)) return;
+  if (e.target && ['SELECT', 'OPTION', 'BUTTON', 'INPUT'].includes(e.target.tagName)) return;
   const st = window._aprStudio;
   const node = st && st.nodes.find(n => n.id === nodeId);
   if (!node) return;
@@ -4197,6 +4243,13 @@ function updateAprNodeUser(nodeId, userId) {
   if (!st) return;
   const node = st.nodes.find(n => n.id === nodeId);
   if (node) node.userId = userId;
+}
+
+function updateAprCustomLabel(nodeId, val) {
+  const st = window._aprStudio;
+  if (!st) return;
+  const node = st.nodes.find(n => n.id === nodeId);
+  if (node) node.label = val;
 }
 
 function renderAprNodeInspector() {
@@ -4400,7 +4453,7 @@ function openCreateApprovalTemplateModal(editTplId = '') {
     ${tplChips}
     <form onsubmit="saveApprovalTemplate(event)">
       <div class="n8n-studio">
-        <div id="apr-flow-canvas" class="n8n-flow-canvas" style="margin-bottom:0;" onclick="onAprCanvasBlankClick(event)" ondragover="event.preventDefault()" ondrop="onAprDrop(event)">
+        <div id="apr-flow-canvas" class="n8n-flow-canvas" style="margin-bottom:0;" onclick="onAprCanvasBlankClick(event)" oncontextmenu="onAprCanvasContextMenu(event)" ondragover="event.preventDefault()" ondrop="onAprDrop(event)">
           ${renderApprovalFlowCanvas()}
         </div>
         <div id="apr-palette-box" class="n8n-palette">
@@ -4430,10 +4483,14 @@ function saveApprovalTemplate(e) {
   }
   const nameInput = document.getElementById('apr-tpl-name');
   const tplName = (nameInput ? nameInput.value : st.templateName || '').trim() || `${st.type} Flow`;
-  const aprNodes = st.nodes.filter(n => n.kind === 'approver');
+  const aprNodes = st.nodes.filter(n => n.kind === 'approver' || n.kind === 'custom');
   const steps = aprNodes.map(n => {
     const u = state.users.find(x => x.id === n.userId);
-    return { userId: n.userId, userName: u ? u.name : 'Manager' };
+    return {
+      userId: n.userId,
+      userName: u ? u.name : 'Manager',
+      taskLabel: n.kind === 'custom' ? (n.label || '').trim() : ''
+    };
   });
 
   const list = getApprovalTemplates();
@@ -4455,49 +4512,139 @@ function saveApprovalTemplate(e) {
 }
 
 function onAprCanvasBlankClick(e) {
+  closeAprCanvasContextMenu();
   if (!e.target.closest('.n8n-node, .n8n-drop-zone')) {
     selectAprStudioNode('');
   }
 }
 
+function closeAprCanvasContextMenu() {
+  document.getElementById('apr-ctx-menu')?.remove();
+}
+
+function onAprCanvasContextMenu(e) {
+  if (e.target.closest('.n8n-node, .n8n-drop-zone')) return;
+  e.preventDefault();
+  e.stopPropagation();
+  closeAprCanvasContextMenu();
+
+  const canvas = document.getElementById('apr-flow-canvas');
+  const stage = document.getElementById('apr-free-stage');
+  if (!canvas || !stage) return;
+  const rect = stage.getBoundingClientRect();
+  const x = Math.max(12, Math.round(e.clientX - rect.left - 70));
+  const y = Math.max(12, Math.round(e.clientY - rect.top - 40));
+
+  const subjects = getApprovalSubjects();
+  const menu = document.createElement('div');
+  menu.id = 'apr-ctx-menu';
+  menu.style.cssText = `position:fixed;z-index:9999;min-width:210px;background:#fff;border:1px solid var(--border);border-radius:12px;box-shadow:0 12px 32px rgba(15,23,42,0.18);padding:6px;font-size:13px;left:${Math.min(window.innerWidth - 225, e.clientX)}px;top:${Math.min(window.innerHeight - 280, e.clientY)}px;`;
+  menu.onclick = (ev) => ev.stopPropagation();
+  menu.innerHTML = `
+    <div style="font-size:10.5px;font-weight:700;color:#64748b;text-transform:uppercase;padding:4px 8px;">Add Custom Node</div>
+    <button type="button" class="btn btn-ghost btn-sm" style="width:100%;justify-content:flex-start;gap:8px;font-weight:600;color:#4f46e5;" onclick="addAprCustomNodeAtPos('custom', ${x}, ${y}, 'Custom Task')">
+      <span>📌</span><span>Add Custom Subject / Task</span>
+    </button>
+    <button type="button" class="btn btn-ghost btn-sm" style="width:100%;justify-content:flex-start;gap:8px;font-weight:600;" onclick="addAprCustomNodeAtPos('approver', ${x}, ${y})">
+      <span>👤</span><span>Add Person (Approver)</span>
+    </button>
+    <button type="button" class="btn btn-ghost btn-sm" style="width:100%;justify-content:flex-start;gap:8px;font-weight:600;" onclick="addAprCustomNodeAtPos('if', ${x}, ${y})">
+      <span>🔀</span><span>Add IF Decision</span>
+    </button>
+    <div style="border-top:1px solid var(--border);margin:5px 0;"></div>
+    <div style="font-size:10.5px;font-weight:700;color:#64748b;text-transform:uppercase;padding:3px 8px;">Subjects (Set Person &amp; Task)</div>
+    <div style="max-height:150px;overflow-y:auto;">
+      ${subjects.map(s => `
+        <button type="button" class="btn btn-ghost btn-sm" style="width:100%;justify-content:flex-start;gap:8px;" onclick="addAprCustomNodeAtPos('custom', ${x}, ${y}, '${escapeHtml(s.label)}')">
+          <span>${s.icon}</span><span>${escapeHtml(s.label)}</span>
+        </button>
+      `).join('')}
+    </div>
+  `;
+  document.body.appendChild(menu);
+  setTimeout(() => document.addEventListener('click', closeAprCanvasContextMenu, { once: true }), 0);
+}
+
+function addAprCustomNodeAtPos(kind, x, y, label = '') {
+  closeAprCanvasContextMenu();
+  const st = window._aprStudio;
+  if (!st) return;
+  const newId = 'apr_' + (st.nextId++);
+  st.nodes.push({
+    id: newId,
+    kind,
+    x,
+    y,
+    userId: state.users[0]?.id || '',
+    label: label || 'Custom Task'
+  });
+  st.selectedNode = newId;
+  refreshAprStudio();
+}
+
 function openApprovalDetailModal(approvalId) {
   const a = state.approvals.find(x => x.id === approvalId);
   if (!a) return;
-  const reqUser = state.users.find(u => u.id === a.requesterId) || { name: a.requesterName };
-  const aprUser = state.users.find(u => u.id === a.approverId) || { name: a.approverName };
   const flowMatch = String(a.description || '').match(/\[(?:Template:[^|\]]+\|\s*)?Flow:\s*([^\]]+)\]/);
   const flowSteps = flowMatch ? flowMatch[1].split('→').map(s => s.trim().replace(/^\d+\.\s*/, '')).filter(Boolean) : [a.approverName].filter(Boolean);
   const commentsList = String(a.comment || '').split('\n').map(s => s.trim()).filter(Boolean);
   const approvedEntries = commentsList.filter(l => l.startsWith('✅ Approved by '));
-  const approvedCount = flowSteps.filter(name =>
-    approvedEntries.some(l => l.toLowerCase().includes('by ' + name.toLowerCase() + ' '))
-  ).length;
 
   const timelineItemsHtml = [];
   flowSteps.forEach((stepName, idx) => {
+    const uObj = state.users.find(u => (u.name || '').toLowerCase() === stepName.toLowerCase()) || { name: stepName };
     const matchLine = approvedEntries.find(l => l.toLowerCase().includes('by ' + stepName.toLowerCase() + ' '));
     const rejLine = commentsList.find(l => l.startsWith('❌ Rejected by ') && l.toLowerCase().includes('by ' + stepName.toLowerCase() + ' '));
-    if (matchLine) {
-      timelineItemsHtml.push(`<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border-radius:10px;background:#f0fdf4;border:1px solid #bbf7d0;color:#166534;font-size:13px;font-weight:600;"><span>${idx + 1}. ${escapeHtml(stepName)}</span><span>${escapeHtml(matchLine)}</span></div>`);
-    } else if (rejLine) {
-      timelineItemsHtml.push(`<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border-radius:10px;background:#fef2f2;border:1px solid #fecaca;color:#991b1b;font-size:13px;font-weight:600;"><span>${idx + 1}. ${escapeHtml(stepName)}</span><span>${escapeHtml(rejLine)}</span></div>`);
-    } else {
-      timelineItemsHtml.push(`<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 12px;border-radius:10px;background:#f8fafc;border:1px solid var(--border);color:#64748b;font-size:13px;"><span>${idx + 1}. <strong>${escapeHtml(stepName)}</strong></span><span>⏳ Pending</span></div>`);
-    }
+    const statusBadge = matchLine
+      ? `<span class="badge badge-green">${escapeHtml(matchLine)}</span>`
+      : rejLine
+        ? `<span class="badge badge-red">${escapeHtml(rejLine)}</span>`
+        : `<span class="badge badge-yellow">⏳ Pending</span>`;
+    const bg = matchLine ? '#f0fdf4' : rejLine ? '#fef2f2' : '#f8fafc';
+    const bd = matchLine ? '#bbf7d0' : rejLine ? '#fecaca' : 'var(--border)';
+
+    timelineItemsHtml.push(`
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:9px 12px;border-radius:10px;background:${bg};border:1px solid ${bd};">
+        <div class="flex" style="gap:10px;min-width:0;">
+          ${renderAvatar(uObj, 30, 12)}
+          <div style="min-width:0;">
+            <div style="font-size:13px;font-weight:700;color:#0f172a;">${idx + 1}. ${escapeHtml(stepName)}</div>
+            <div class="muted" style="font-size:11.5px;">${escapeHtml(a.title)}</div>
+          </div>
+        </div>
+        <div>${statusBadge}</div>
+      </div>
+    `);
   });
 
   const extraComments = commentsList.filter(l => !l.startsWith('✅ Approved by ') && !l.startsWith('❌ Rejected by '));
   extraComments.forEach(line => {
-    timelineItemsHtml.push(`<div style="padding:8px 12px;border-radius:10px;background:#eff6ff;border:1px solid #bfdbfe;color:#0f172a;font-size:13px;font-weight:500;">${escapeHtml(line)}</div>`);
+    const fileMarker = '__CMT_FILE__:';
+    const fIdx = line.indexOf(fileMarker);
+    const textPart = fIdx >= 0 ? line.slice(0, fIdx).trim() : line;
+    let fileHtml = '';
+    if (fIdx >= 0) {
+      try {
+        const cf = JSON.parse(line.slice(fIdx + fileMarker.length));
+        if (cf.isImage) {
+          fileHtml = `<div style="margin-top:6px;"><img src="${escapeHtml(cf.url)}" onclick="openMediaFullModal('image','${escapeHtml(cf.url)}')" style="width:90px;height:90px;object-fit:cover;border-radius:8px;border:1px solid var(--border);cursor:pointer;" /></div>`;
+        } else {
+          fileHtml = `<div style="margin-top:6px;"><a href="${escapeHtml(cf.previewUrl || cf.url)}" target="_blank" rel="noopener" class="badge badge-blue" style="text-decoration:none;">📎 ${escapeHtml(cf.name || 'File')}</a></div>`;
+        }
+      } catch (e) {}
+    }
+    timelineItemsHtml.push(`<div style="padding:8px 12px;border-radius:10px;background:#eff6ff;border:1px solid #bfdbfe;color:#0f172a;font-size:13px;font-weight:500;"><div>${escapeHtml(textPart)}</div>${fileHtml}</div>`);
   });
 
+  window._aprCommentPendingFile = null;
   openModal(`${a.type} — ${a.title}`, `
     <div style="display:flex;flex-direction:column;gap:14px;">
       <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;padding:12px 14px;background:linear-gradient(135deg,#f8fafc,#eff6ff);border:1px solid #dbeafe;border-radius:12px;">
-        <div class="flex" style="gap:8px;flex-wrap:wrap;">
+        <div class="flex" style="gap:8px;flex-wrap:wrap;align-items:center;">
           <span class="badge badge-purple">${escapeHtml(a.type)}</span>
           <span class="badge ${a.status === 'Approved' ? 'badge-green' : a.status === 'Rejected' ? 'badge-red' : 'badge-yellow'}">${escapeHtml(a.status)}</span>
           <code style="font-size:11px;color:#64748b;background:#fff;padding:2px 7px;border-radius:6px;border:1px solid var(--border);">${escapeHtml(a.id)}</code>
+          <span style="font-size:12px;color:#475569;font-weight:600;">🕒 Submitted: ${formatTime(a.createdAt)}</span>
         </div>
         <div style="text-align:right;">
           <div class="muted" style="font-size:11px;">Total Amount</div>
@@ -4505,73 +4652,98 @@ function openApprovalDetailModal(approvalId) {
         </div>
       </div>
 
-      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;">
-        <div style="background:var(--surface-alt);padding:10px 12px;border-radius:10px;border:1px solid var(--border);display:flex;align-items:center;gap:10px;">
-          ${renderAvatar(reqUser, 34, 13)}
-          <div>
-            <div class="muted" style="font-size:11px;">Requester</div>
-            <strong style="font-size:13.5px;">${escapeHtml(a.requesterName)}</strong>
-          </div>
-        </div>
-        <div style="background:var(--surface-alt);padding:10px 12px;border-radius:10px;border:1px solid var(--border);display:flex;align-items:center;gap:10px;">
-          ${renderAvatar(aprUser, 34, 13)}
-          <div>
-            <div class="muted" style="font-size:11px;">Approver</div>
-            <strong style="font-size:13.5px;">${escapeHtml(a.approverName)}</strong>
-          </div>
-        </div>
-        <div style="background:var(--surface-alt);padding:10px 12px;border-radius:10px;border:1px solid var(--border);">
-          <div class="muted" style="font-size:11px;">Submitted</div>
-          <strong style="font-size:13.5px;">${formatTime(a.createdAt)}</strong>
-        </div>
-      </div>
-
-      ${flowSteps.length > 0 ? `
-        <div style="background:var(--surface-alt);padding:10px 12px;border-radius:10px;border:1px solid var(--border);">
-          <div class="flex-between" style="margin-bottom:6px;">
-            <span style="font-size:11.5px;font-weight:700;color:#475569;">Approval Progress (${approvedCount} / ${flowSteps.length} Approved)</span>
-          </div>
-          <div style="display:flex;flex-direction:column;gap:5px;">
-            ${flowSteps.map((st, idx) => {
-              const done = approvedEntries.some(l => l.toLowerCase().includes('by ' + st.toLowerCase() + ' '));
-              return `<div style="display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600;color:${done ? '#166534' : '#475569'};"><span>${done ? '✅' : '⏳'}</span><span>${idx + 1}. ${escapeHtml(st)}</span></div>`;
-            }).join('')}
-          </div>
-        </div>
-      ` : ''}
-
       <div>
-        <div style="font-size:12px;font-weight:700;color:#475569;margin-bottom:6px;">Details &amp; Attachments</div>
+        <div style="font-size:12px;font-weight:700;color:#0f172a;margin-bottom:6px;">Details &amp; Attachments</div>
         <div style="background:var(--surface-alt);padding:12px;border-radius:10px;border:1px solid var(--border);">
-          ${renderApprovalDescription(a.description)}
+          ${renderApprovalDescription(a.description, true)}
         </div>
       </div>
 
       <div style="border-top:1px solid var(--border);padding-top:12px;">
-        <div style="font-size:12.5px;font-weight:700;color:#0f172a;margin-bottom:8px;">💬 Approval Activity &amp; Comments (${timelineItemsHtml.length})</div>
+        <div class="flex-between" style="flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+          <div style="font-size:12.5px;font-weight:700;color:#0f172a;">💬 Approval Activity &amp; Comments (${timelineItemsHtml.length})</div>
+          ${canUserDecideApproval(a) ? `
+            <div class="flex" style="gap:6px;">
+              <button type="button" class="btn btn-success btn-sm" onclick="decideApproval('${a.id}','Approved')">✅ Approve</button>
+              <button type="button" class="btn btn-danger btn-sm" onclick="decideApproval('${a.id}','Rejected')">❌ Reject</button>
+            </div>
+          ` : ''}
+        </div>
         <div id="apr-comments-feed" style="display:flex;flex-direction:column;gap:6px;margin-bottom:10px;">
           ${timelineItemsHtml.join('')}
         </div>
-        <form class="flex" style="gap:8px;" onsubmit="postApprovalComment(event, '${a.id}')">
-          <input type="text" id="apr-comment-input" placeholder="Write a comment..." required style="flex:1;padding:8px 12px;border:1px solid var(--border);border-radius:10px;font-size:13.5px;outline:none;" />
-          <button type="submit" class="btn btn-primary btn-sm" style="border-radius:10px;padding:8px 16px;">Post</button>
+        <div id="apr-cmt-file-chip" class="hidden" style="margin-bottom:6px;"></div>
+        <form class="flex" style="gap:8px;align-items:center;" onsubmit="postApprovalComment(event, '${a.id}')">
+          <input type="file" id="apr-cmt-file-input" class="hidden" onchange="onApprovalCommentFileSelect(event)" />
+          <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('apr-cmt-file-input').click()" title="Attach File" style="border-radius:10px;padding:8px 11px;">📎</button>
+          <input type="text" id="apr-comment-input" placeholder="Write a comment..." style="flex:1;padding:8px 12px;border:1px solid var(--border);border-radius:10px;font-size:13.5px;outline:none;" />
+          <button type="submit" id="apr-cmt-post-btn" class="btn btn-primary btn-sm" style="border-radius:10px;padding:8px 16px;">Post</button>
         </form>
       </div>
     </div>
   `, true);
 }
 
+function onApprovalCommentFileSelect(e) {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = async () => {
+    const isImg = file.type.startsWith('image/');
+    const dataUrl = isImg ? await compressImageDataUrl(reader.result) : reader.result;
+    window._aprCommentPendingFile = {
+      name: file.name,
+      mimeType: isImg ? 'image/jpeg' : (file.type || 'application/octet-stream'),
+      isImage: isImg,
+      dataUrl
+    };
+    const chip = document.getElementById('apr-cmt-file-chip');
+    if (chip) {
+      chip.classList.remove('hidden');
+      chip.innerHTML = `<span class="badge badge-blue">📎 ${escapeHtml(file.name)} <span onclick="window._aprCommentPendingFile=null;document.getElementById('apr-cmt-file-chip').classList.add('hidden');" style="cursor:pointer;color:#dc2626;margin-left:4px;">×</span></span>`;
+    }
+  };
+  reader.readAsDataURL(file);
+}
+
 async function postApprovalComment(e, approvalId) {
   e.preventDefault();
   const inp = document.getElementById('apr-comment-input');
   const txt = (inp?.value || '').trim();
-  if (!txt) return;
+  const pf = window._aprCommentPendingFile;
+  if (!txt && !pf) return;
   const a = state.approvals.find(x => x.id === approvalId);
   if (!a) return;
-  const entry = `💬 ${state.user.name} • ${formatTime(new Date().toISOString())}: ${txt}`;
+
+  const btn = document.getElementById('apr-cmt-post-btn');
+  let fileTag = '';
+  if (pf) {
+    if (btn) { btn.disabled = true; btn.textContent = 'Uploading...'; }
+    const isAppsScriptHost = typeof google !== 'undefined' && google.script && google.script.run;
+    let fileMeta = { name: pf.name, isImage: pf.isImage, url: pf.dataUrl };
+    if (state.sheetUrl || isAppsScriptHost) {
+      try {
+        const up = await apiRequest('uploadChatMedia', {
+          base64Data: String(pf.dataUrl || '').replace(/^data:.*?;base64,/, ''),
+          mimeType: pf.mimeType,
+          fileName: pf.name,
+          folderId: state.driveFolderId || ''
+        });
+        if (up && up.ok) {
+          fileMeta = { name: pf.name, isImage: pf.isImage, url: pf.isImage ? up.imageUrl : up.downloadUrl, previewUrl: up.previewUrl };
+        }
+      } catch (err) {}
+    }
+    fileTag = ' __CMT_FILE__:' + JSON.stringify(fileMeta);
+  }
+
+  const entry = `💬 ${state.user.name} • ${formatTime(new Date().toISOString())}: ${txt || pf.name}${fileTag}`;
   const fullComment = (a.comment ? a.comment + '\n' : '') + entry;
-  inp.value = '';
+  if (inp) inp.value = '';
+  window._aprCommentPendingFile = null;
   const res = await apiRequest('decideApproval', { approvalId, decision: a.status || 'Pending', comment: fullComment });
+  if (btn) { btn.disabled = false; btn.textContent = 'Post'; }
   if (res.ok) {
     a.comment = fullComment;
     saveLocalCache();
@@ -4582,11 +4754,12 @@ async function postApprovalComment(e, approvalId) {
   }
 }
 
-function renderApprovalDescription(rawDesc) {
+function renderApprovalDescription(rawDesc, blackText = false) {
   const raw = String(rawDesc || '');
   const marker = '\n__APR_FILES__:';
   const idx = raw.indexOf(marker);
-  const textPart = idx >= 0 ? raw.slice(0, idx) : raw;
+  let textPart = idx >= 0 ? raw.slice(0, idx) : raw;
+  textPart = textPart.replace(/\[(?:Template:[^|\]]+\|\s*)?Flow:[^\]]+\]/g, '').trim();
   let files = [];
   if (idx >= 0) {
     try { files = JSON.parse(raw.slice(idx + marker.length)); } catch (e) {}
@@ -4613,7 +4786,7 @@ function renderApprovalDescription(rawDesc) {
       ${filePills.join('')}
     </div>
   ` : '';
-  return `<div class="muted" style="white-space:pre-line;">${highlighted}</div>${imagesGridHtml}${filesRowHtml}`;
+  return `<div style="white-space:pre-line;color:${blackText ? '#0f172a' : 'var(--muted)'};font-size:13.5px;line-height:1.5;">${highlighted}</div>${imagesGridHtml}${filesRowHtml}`;
 }
 
 function onNewApprovalTemplateChange() {
@@ -4698,23 +4871,11 @@ function handleApprovalFilesSelect(e) {
 
   picked.forEach(file => {
     const reader = new FileReader();
-    reader.onload = () => {
+    reader.onload = async () => {
       if (file.type.startsWith('image/')) {
-        const img = new Image();
-        img.onload = () => {
-          const maxDim = 1200;
-          let w = img.width, h = img.height;
-          if (w > maxDim || h > maxDim) {
-            const ratio = Math.min(maxDim / w, maxDim / h);
-            w = Math.round(w * ratio); h = Math.round(h * ratio);
-          }
-          const c = document.createElement('canvas');
-          c.width = w; c.height = h;
-          c.getContext('2d').drawImage(img, 0, 0, w, h);
-          window._aprPendingFiles.push({ name: file.name, mimeType: 'image/jpeg', isImage: true, dataUrl: c.toDataURL('image/jpeg', 0.82) });
-          renderApprovalFilesPreview();
-        };
-        img.src = reader.result;
+        const compressed = await compressImageDataUrl(reader.result);
+        window._aprPendingFiles.push({ name: file.name, mimeType: 'image/jpeg', isImage: true, dataUrl: compressed });
+        renderApprovalFilesPreview();
       } else {
         window._aprPendingFiles.push({ name: file.name, mimeType: file.type || 'application/octet-stream', isImage: false, dataUrl: reader.result });
         renderApprovalFilesPreview();
@@ -4916,16 +5077,128 @@ async function submitNewApproval(e) {
   }
 }
 
-async function decideApprovalFromWork(taskId, approvalId, decision) {
-  await decideApproval(approvalId, decision);
-  await changeTaskStatus(taskId, 'Completed');
+function getCurrentApprovalStepName(a) {
+  if (!a) return '';
+  const flowMatch = String(a.description || '').match(/\[(?:Template:[^|\]]+\|\s*)?Flow:\s*([^\]]+)\]/);
+  const flowSteps = flowMatch ? flowMatch[1].split('→').map(s => s.trim().replace(/^\d+\.\s*/, '')).filter(Boolean) : [a.approverName].filter(Boolean);
+  const lines = String(a.comment || '').split('\n').map(s => s.trim());
+  const nextStep = flowSteps.find(name => !lines.some(l => l.startsWith('✅ Approved by ') && l.toLowerCase().includes('by ' + name.toLowerCase() + ' ')));
+  return nextStep || a.approverName || '';
 }
 
-async function decideApproval(approvalId, decision) {
-  const note = (prompt(`Optional comment for ${decision}:`, '') || '').trim();
+function canUserDecideApproval(a) {
+  if (!a || a.status !== 'Pending' || !state.user) return false;
+  const me = String(state.user.name || '').trim().toLowerCase();
+  const lines = String(a.comment || '').split('\n').map(s => s.trim());
+  const alreadyApproved = lines.some(l => l.startsWith('✅ Approved by ') && l.toLowerCase().includes('by ' + me + ' '));
+  if (alreadyApproved) return false;
+  const curStep = getCurrentApprovalStepName(a).trim().toLowerCase();
+  return curStep === me;
+}
+
+async function decideApprovalFromWork(taskId, approvalId, decision) {
+  openApprovalDecisionModal(approvalId, decision, taskId);
+}
+
+function decideApproval(approvalId, decision) {
+  openApprovalDecisionModal(approvalId, decision, '');
+}
+
+function openApprovalDecisionModal(approvalId, decision, taskId = '') {
   const a = state.approvals.find(x => x.id === approvalId);
-  const autoLine = `${decision === 'Approved' ? '✅ Approved' : '❌ Rejected'} by ${state.user.name} • ${formatTime(new Date().toISOString())}${note ? ' — ' + note : ''}`;
-  const fullComment = (a && a.comment ? a.comment + '\n' : '') + autoLine;
+  if (!a) return;
+  window._aprDecisionFiles = [];
+  const isApprove = decision === 'Approved';
+  openModal(`${isApprove ? '✅ Approve' : '❌ Reject'} — ${a.title}`, `
+    <form onsubmit="submitApprovalDecision(event, '${a.id}', '${decision}', '${escapeHtml(taskId)}')" style="display:flex;flex-direction:column;gap:12px;">
+      <div style="font-size:13px;color:var(--text-muted);">
+        You are about to mark <strong>${escapeHtml(a.title)}</strong> as <strong style="color:${isApprove ? '#16a34a' : '#dc2626'};">${escapeHtml(decision)}</strong>.
+      </div>
+      <div>
+        <label style="display:block;font-size:12.5px;font-weight:700;margin-bottom:5px;">Comment (Optional)</label>
+        <textarea id="apr-decision-note" rows="3" placeholder="Write a comment..." oninput="autoResizeTextarea(this)" style="width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:10px;font-size:13.5px;resize:none;"></textarea>
+      </div>
+      <div>
+        <div class="flex-between" style="margin-bottom:6px;">
+          <label style="font-size:12.5px;font-weight:700;">Images &amp; Files (Optional)</label>
+          <input type="file" id="apr-decision-file-input" multiple class="hidden" onchange="handleDecisionFilesSelect(event)" />
+          <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('apr-decision-file-input').click()">📎 Add Image / File</button>
+        </div>
+        <div id="apr-decision-files-preview" style="display:flex;flex-wrap:wrap;gap:8px;"></div>
+      </div>
+      <div class="flex" style="justify-content:flex-end;gap:8px;margin-top:4px;">
+        <button type="button" class="btn btn-secondary" onclick="closeModal()">Cancel</button>
+        <button type="submit" id="apr-decision-submit-btn" class="btn ${isApprove ? 'btn-success' : 'btn-danger'}">${isApprove ? '✅ Confirm Approve' : '❌ Confirm Reject'}</button>
+      </div>
+    </form>
+  `);
+}
+
+function handleDecisionFilesSelect(e) {
+  const picked = Array.from(e.target.files || []);
+  e.target.value = '';
+  if (!picked.length) return;
+  window._aprDecisionFiles = window._aprDecisionFiles || [];
+  picked.forEach(file => {
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const isImg = file.type.startsWith('image/');
+      const dataUrl = isImg ? await compressImageDataUrl(reader.result) : reader.result;
+      window._aprDecisionFiles.push({
+        name: file.name,
+        mimeType: isImg ? 'image/jpeg' : (file.type || 'application/octet-stream'),
+        isImage: isImg,
+        dataUrl
+      });
+      renderDecisionFilesPreview();
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function renderDecisionFilesPreview() {
+  const box = document.getElementById('apr-decision-files-preview');
+  if (!box) return;
+  const list = window._aprDecisionFiles || [];
+  box.innerHTML = list.map((f, idx) => f.isImage
+    ? `<div style="position:relative;width:68px;height:68px;border-radius:8px;overflow:hidden;border:1px solid var(--border);"><img src="${f.dataUrl}" style="width:100%;height:100%;object-fit:cover;" /><button type="button" onclick="window._aprDecisionFiles.splice(${idx},1);renderDecisionFilesPreview();" style="position:absolute;top:2px;right:2px;width:18px;height:18px;border-radius:50%;border:none;background:#dc2626;color:#fff;font-size:11px;cursor:pointer;line-height:1;">×</button></div>`
+    : `<span class="badge badge-blue">📎 ${escapeHtml(f.name)} <span onclick="window._aprDecisionFiles.splice(${idx},1);renderDecisionFilesPreview();" style="cursor:pointer;color:#dc2626;margin-left:4px;">×</span></span>`
+  ).join('');
+}
+
+async function submitApprovalDecision(e, approvalId, decision, taskId = '') {
+  e.preventDefault();
+  const note = (document.getElementById('apr-decision-note')?.value || '').trim();
+  const files = window._aprDecisionFiles || [];
+  const btn = document.getElementById('apr-decision-submit-btn');
+  if (btn) { btn.disabled = true; btn.textContent = files.length ? 'Uploading...' : 'Saving...'; }
+
+  const a = state.approvals.find(x => x.id === approvalId);
+  const nowStr = formatTime(new Date().toISOString());
+  const autoLine = `${decision === 'Approved' ? '✅ Approved' : '❌ Rejected'} by ${state.user.name} • ${nowStr}${note ? ' — ' + note : ''}`;
+
+  const isAppsScriptHost = typeof google !== 'undefined' && google.script && google.script.run;
+  const extraFileLines = [];
+  for (const pf of files) {
+    let fileMeta = { name: pf.name, isImage: pf.isImage, url: pf.dataUrl };
+    if (state.sheetUrl || isAppsScriptHost) {
+      try {
+        const up = await apiRequest('uploadChatMedia', {
+          base64Data: String(pf.dataUrl || '').replace(/^data:.*?;base64,/, ''),
+          mimeType: pf.mimeType,
+          fileName: pf.name,
+          folderId: state.driveFolderId || ''
+        });
+        if (up && up.ok) {
+          fileMeta = { name: pf.name, isImage: pf.isImage, url: pf.isImage ? up.imageUrl : up.downloadUrl, previewUrl: up.previewUrl };
+        }
+      } catch (err) {}
+    }
+    extraFileLines.push(`💬 ${state.user.name} • ${nowStr}: ${pf.name} __CMT_FILE__:${JSON.stringify(fileMeta)}`);
+  }
+
+  const additions = [autoLine, ...extraFileLines].join('\n');
+  const fullComment = (a && a.comment ? a.comment + '\n' : '') + additions;
 
   let nextStatus = decision;
   if (decision === 'Approved' && a) {
@@ -4943,12 +5216,21 @@ async function decideApproval(approvalId, decision) {
   }
 
   const res = await apiRequest('decideApproval', { approvalId, decision: nextStatus, comment: fullComment });
+  if (btn) { btn.disabled = false; }
   if (res.ok) {
     if (a) { a.status = nextStatus; a.comment = fullComment; }
+    window._aprDecisionFiles = [];
+    if (taskId) {
+      await changeTaskStatus(taskId, 'Completed');
+    }
+    closeModal();
     saveLocalCache();
     updateBadges();
     renderCurrentPage();
     showToast(nextStatus === 'Pending' ? 'Your approval was recorded (waiting for remaining approvers).' : `Approval ${nextStatus}`, 'success');
+  } else {
+    if (btn) { btn.textContent = decision === 'Approved' ? '✅ Confirm Approve' : '❌ Confirm Reject'; }
+    showToast(res.error || 'Failed to save decision.', 'error');
   }
 }
 
