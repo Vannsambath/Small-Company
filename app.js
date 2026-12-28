@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.61.0';
-const APP_UPDATED_AT = '2026-12-28 22:16';
+const APP_VERSION = 'v1.62.0';
+const APP_UPDATED_AT = '2026-12-28 22:24';
 
 const IMAGE_UPLOAD_MAX_DIM = 1200;
 const IMAGE_UPLOAD_QUALITY = 0.82;
@@ -98,6 +98,7 @@ let state = {
   activeRoomId: null,
   workFilter: 'All',
   approvalFilter: 'Pending',
+  approvalSearch: '',
   orderFilter: 'All'
 };
 
@@ -3665,16 +3666,94 @@ async function submitNewTask(e) {
 // 5. APPROVALS
 // ==========================================
 
+function isUserInApproval(a) {
+  if (!a || !state.user) return false;
+  if (state.user.role === 'Admin') return true;
+  const me = String(state.user.name || '').trim().toLowerCase();
+  if (!me) return false;
+  if (String(a.requesterName || '').trim().toLowerCase() === me) return true;
+  if (String(a.approverName || '').trim().toLowerCase() === me) return true;
+  const steps = parseApprovalFlowSteps(a.description, a.approverName);
+  if (steps.some(s => s.name.trim().toLowerCase() === me)) return true;
+  if (String(a.description || '').toLowerCase().includes('@' + me)) return true;
+  return false;
+}
+
+function getFilteredApprovals() {
+  const me = String(state.user?.name || '').trim().toLowerCase();
+  const q = String(state.approvalSearch || '').trim().toLowerCase();
+  return state.approvals.filter(a => {
+    let matchesTab = false;
+    if (state.approvalFilter === 'Pending') {
+      matchesTab = a.status === 'Pending' && getCurrentApprovalStepName(a).trim().toLowerCase() === me;
+    } else if (state.approvalFilter === 'All') {
+      matchesTab = isUserInApproval(a);
+    } else {
+      matchesTab = isUserInApproval(a) && a.status === state.approvalFilter;
+    }
+    if (!matchesTab) return false;
+    if (!q) return true;
+    return (
+      String(a.id || '').toLowerCase().includes(q) ||
+      String(a.title || '').toLowerCase().includes(q) ||
+      String(a.type || '').toLowerCase().includes(q) ||
+      String(a.requesterName || '').toLowerCase().includes(q) ||
+      String(getCurrentApprovalStepName(a) || a.approverName || '').toLowerCase().includes(q)
+    );
+  });
+}
+
+function renderApprovalRowsHtml(list) {
+  if (!list.length) return '<tr><td colspan="7" class="muted">No approvals in this view.</td></tr>';
+  return list.map(a => {
+    const raw = String(a.description || '');
+    const markerIdx = raw.indexOf('\n__APR_FILES__:');
+    const textOnly = (markerIdx >= 0 ? raw.slice(0, markerIdx) : raw)
+      .replace(/\[(?:Template:[^|\]]+\|\s*)?Flow:[^\]]+\]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    let fileCount = 0;
+    if (markerIdx >= 0) {
+      try { fileCount = JSON.parse(raw.slice(markerIdx + '\n__APR_FILES__:'.length)).length; } catch (e) {}
+    }
+    const canAct = canUserDecideApproval(a);
+    return `
+      <tr onclick="openApprovalDetailModal('${a.id}')" style="cursor:pointer;" title="Click to view full details">
+        <td>
+          <span class="badge badge-purple">${escapeHtml(a.type)}</span>
+          <div class="muted" style="font-size:11px;margin-top:4px;white-space:nowrap;">${formatTime(a.createdAt)}</div>
+          <div style="font-size:10.5px;color:#64748b;margin-top:2px;font-family:monospace;">${escapeHtml(a.id)}</div>
+        </td>
+        <td style="max-width:340px;">
+          <strong>${escapeHtml(a.title)}</strong>
+          <div class="muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(textOnly || 'No details')}</div>
+          ${fileCount > 0 ? `<span class="badge badge-blue" style="margin-top:4px;font-size:11px;">📎 ${fileCount} attachment${fileCount > 1 ? 's' : ''}</span>` : ''}
+        </td>
+        <td><strong>${formatMoney(a.amount)}</strong></td>
+        <td>${escapeHtml(a.requesterName)}</td>
+        <td>${escapeHtml(getCurrentApprovalStepName(a) || a.approverName)}</td>
+        <td><span class="badge ${a.status === 'Approved' ? 'badge-green' : a.status === 'Rejected' ? 'badge-red' : 'badge-yellow'}">${escapeHtml(a.status)}</span></td>
+        <td onclick="event.stopPropagation()">
+          ${canAct ? `
+            <div class="flex" style="gap:6px;">
+              <button type="button" class="btn btn-success btn-sm" onclick="decideApproval('${a.id}','Approved')">Approve</button>
+              <button type="button" class="btn btn-danger btn-sm" onclick="decideApproval('${a.id}','Rejected')">Reject</button>
+            </div>
+          ` : `<span class="muted" style="font-size:12px;">—</span>`}
+        </td>
+      </tr>
+    `;
+  }).join('');
+}
+
+function updateApprovalsTable() {
+  const tbody = document.getElementById('apr-table-tbody');
+  if (tbody) tbody.innerHTML = renderApprovalRowsHtml(getFilteredApprovals());
+}
+
 function renderApprovals() {
   const filters = ['Pending', 'Approved', 'Rejected', 'All'];
-  const me = String(state.user?.name || '').trim().toLowerCase();
-  const list = state.approvals.filter(a => {
-    if (state.approvalFilter === 'All') return true;
-    if (state.approvalFilter === 'Pending') {
-      return a.status === 'Pending' && getCurrentApprovalStepName(a).trim().toLowerCase() === me;
-    }
-    return a.status === state.approvalFilter;
-  });
+  const list = getFilteredApprovals();
   const templates = getApprovalTemplates();
 
   return `
@@ -3682,7 +3761,8 @@ function renderApprovals() {
       <div class="pill-tabs" style="margin-bottom:0;">
         ${filters.map(f => `<button class="pill-tab ${state.approvalFilter === f ? 'active' : ''}" onclick="setApprovalFilter('${f}')">${f}</button>`).join('')}
       </div>
-      <div class="flex" style="gap:8px;">
+      <div class="flex" style="gap:8px;flex-wrap:wrap;">
+        <input type="text" id="apr-search-input" value="${escapeHtml(state.approvalSearch || '')}" oninput="state.approvalSearch=this.value;updateApprovalsTable();" placeholder="🔍 Search Approval ID or title..." style="padding:6px 11px;border:1px solid var(--border);border-radius:8px;font-size:13px;min-width:210px;" />
         <button type="button" class="btn btn-secondary btn-sm" onclick="openCreateApprovalTemplateModal()">🧩 Create Template (${templates.length})</button>
       </div>
     </div>
@@ -3692,38 +3772,8 @@ function renderApprovals() {
           <thead>
             <tr><th>Type</th><th>Title &amp; Details</th><th>Amount</th><th>Requester</th><th>Approver</th><th>Status</th><th>Action</th></tr>
           </thead>
-          <tbody>
-            ${list.length === 0 ? '<tr><td colspan="7" class="muted">No approvals in this view.</td></tr>' : list.map(a => {
-              const raw = String(a.description || '');
-              const markerIdx = raw.indexOf('\n__APR_FILES__:');
-              const textOnly = (markerIdx >= 0 ? raw.slice(0, markerIdx) : raw).replace(/\s+/g, ' ').trim();
-              let fileCount = 0;
-              if (markerIdx >= 0) {
-                try { fileCount = JSON.parse(raw.slice(markerIdx + '\n__APR_FILES__:'.length)).length; } catch (e) {}
-              }
-              const canAct = canUserDecideApproval(a);
-              return `
-              <tr onclick="openApprovalDetailModal('${a.id}')" style="cursor:pointer;" title="Click to view full details">
-                <td><span class="badge badge-purple">${escapeHtml(a.type)}</span></td>
-                <td style="max-width:340px;">
-                  <strong>${escapeHtml(a.title)}</strong>
-                  <div class="muted" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(textOnly || 'No details')}</div>
-                  ${fileCount > 0 ? `<span class="badge badge-blue" style="margin-top:4px;font-size:11px;">📎 ${fileCount} attachment${fileCount > 1 ? 's' : ''}</span>` : ''}
-                </td>
-                <td><strong>${formatMoney(a.amount)}</strong></td>
-                <td>${escapeHtml(a.requesterName)}</td>
-                <td>${escapeHtml(getCurrentApprovalStepName(a) || a.approverName)}</td>
-                <td><span class="badge ${a.status === 'Approved' ? 'badge-green' : a.status === 'Rejected' ? 'badge-red' : 'badge-yellow'}">${escapeHtml(a.status)}</span></td>
-                <td onclick="event.stopPropagation()">
-                  ${canAct ? `
-                    <div class="flex" style="gap:6px;">
-                      <button type="button" class="btn btn-success btn-sm" onclick="decideApproval('${a.id}','Approved')">Approve</button>
-                      <button type="button" class="btn btn-danger btn-sm" onclick="decideApproval('${a.id}','Rejected')">Reject</button>
-                    </div>
-                  ` : `<span class="muted" style="font-size:12px;">—</span>`}
-                </td>
-              </tr>
-            `; }).join('')}
+          <tbody id="apr-table-tbody">
+            ${renderApprovalRowsHtml(list)}
           </tbody>
         </table>
       </div>
@@ -5058,40 +5108,11 @@ async function submitNewApproval(e) {
   if (res.ok) {
     window._aprPendingFiles = [];
     state.approvals.unshift(res.approval);
-
-    const targetUsers = new Map();
-    steps.forEach(s => {
-      const u = state.users.find(x => x.id === s.userId);
-      if (u) targetUsers.set(u.id, u);
-    });
-    const rawTextOnly = String(document.getElementById('apr-sub-desc')?.value || '');
-    state.users.forEach(u => {
-      if (u.name && rawTextOnly.toLowerCase().includes('@' + u.name.toLowerCase())) {
-        targetUsers.set(u.id, u);
-      }
-    });
-
-    for (const u of targetUsers.values()) {
-      try {
-        const tRes = await apiRequest('createTask', {
-          companyId: state.user.companyId,
-          title: `[Approval] ${res.approval.title}`,
-          description: `[ApprovalId:${res.approval.id}]\n${desc}`,
-          assigneeId: u.id,
-          assigneeName: u.name,
-          department: u.department || 'Operations',
-          priority: 'High',
-          status: 'Pending',
-          createdBy: state.user.name
-        });
-        if (tRes && tRes.ok && tRes.task) state.tasks.unshift(tRes.task);
-      } catch (err) {}
-    }
-
     closeModal();
+    saveLocalCache();
     updateBadges();
     renderCurrentPage();
-    showToast('Approval submitted & sent to Work & Tasks!', 'success');
+    showToast('Approval request submitted!', 'success');
   }
 }
 
