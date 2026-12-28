@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.63.0';
-const APP_UPDATED_AT = '2026-12-28 22:26';
+const APP_VERSION = 'v1.64.0';
+const APP_UPDATED_AT = '2026-12-28 22:33';
 
 const IMAGE_UPLOAD_MAX_DIM = 1200;
 const IMAGE_UPLOAD_QUALITY = 0.82;
@@ -4670,22 +4670,27 @@ function openApprovalDetailModal(approvalId) {
     const uObj = state.users.find(u => (u.name || '').toLowerCase() === stepName.toLowerCase()) || { name: stepName };
     const matchLine = approvedEntries.find(l => l.toLowerCase().includes('by ' + stepName.toLowerCase() + ' '));
     const rejLine = commentsList.find(l => l.startsWith('❌ Rejected by ') && l.toLowerCase().includes('by ' + stepName.toLowerCase() + ' '));
+    const rawDecision = matchLine || rejLine || '';
+    const dashIdx = rawDecision.indexOf(' — ');
+    const badgeText = dashIdx >= 0 ? rawDecision.slice(0, dashIdx) : rawDecision;
+    const decisionNote = dashIdx >= 0 ? rawDecision.slice(dashIdx + 3).trim() : '';
     const statusBadge = matchLine
-      ? `<span class="badge badge-green">${escapeHtml(matchLine)}</span>`
+      ? `<span class="badge badge-green">${escapeHtml(badgeText)}</span>`
       : rejLine
-        ? `<span class="badge badge-red">${escapeHtml(rejLine)}</span>`
+        ? `<span class="badge badge-red">${escapeHtml(badgeText)}</span>`
         : `<span class="badge badge-yellow">⏳ Pending</span>`;
     const bg = matchLine ? '#f0fdf4' : rejLine ? '#fef2f2' : '#f8fafc';
     const bd = matchLine ? '#bbf7d0' : rejLine ? '#fecaca' : 'var(--border)';
 
     timelineItemsHtml.push(`
-      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:10px 12px;border-radius:10px;background:${bg};border:1px solid ${bd};">
-        <div style="min-width:0;">
+      <div style="display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:10px 12px;border-radius:10px;background:${bg};border:1px solid ${bd};">
+        <div style="min-width:0;flex:1;">
           <div style="font-size:13px;font-weight:700;color:#0f172a;margin-bottom:4px;">${escapeHtml(stepTitle)}</div>
           <div class="flex" style="gap:8px;align-items:center;">
             ${renderAvatar(uObj, 26, 11)}
             <span style="font-size:12.5px;font-weight:600;color:#334155;">${idx + 1}. ${escapeHtml(stepName)}</span>
           </div>
+          ${decisionNote ? `<div style="margin-top:6px;padding:6px 10px;border-radius:8px;background:rgba(255,255,255,0.85);border:1px solid ${bd};font-size:12.5px;color:#0f172a;">💬 ${escapeHtml(decisionNote)}</div>` : ''}
         </div>
         <div>${statusBadge}</div>
       </div>
