@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.66.0';
-const APP_UPDATED_AT = '2026-12-28 22:42';
+const APP_VERSION = 'v1.67.0';
+const APP_UPDATED_AT = '2026-12-28 22:47';
 
 const IMAGE_UPLOAD_MAX_DIM = 1200;
 const IMAGE_UPLOAD_QUALITY = 0.82;
@@ -3770,11 +3770,12 @@ function renderApprovals() {
   const filters = ['Pending', 'Approved', 'Rejected', 'All'];
   const list = getFilteredApprovals();
   const templates = getApprovalTemplates();
+  const pendingCount = state.approvals.filter(a => canUserDecideApproval(a)).length;
 
   return `
     <div class="flex-between" style="flex-wrap:wrap;gap:8px;margin-bottom:10px;">
       <div class="pill-tabs" style="margin-bottom:0;">
-        ${filters.map(f => `<button class="pill-tab ${state.approvalFilter === f ? 'active' : ''}" onclick="setApprovalFilter('${f}')">${f}</button>`).join('')}
+        ${filters.map(f => `<button class="pill-tab ${state.approvalFilter === f ? 'active' : ''}" onclick="setApprovalFilter('${f}')">${f === 'Pending' ? `Pending (${pendingCount})` : f}</button>`).join('')}
       </div>
       <div class="flex" style="gap:8px;flex-wrap:wrap;">
         <input type="text" id="apr-search-input" value="${escapeHtml(state.approvalSearch || '')}" oninput="state.approvalSearch=this.value;updateApprovalsTable();" placeholder="🔍 Search Approval ID or title..." style="padding:6px 11px;border:1px solid var(--border);border-radius:8px;font-size:13px;min-width:210px;" />
