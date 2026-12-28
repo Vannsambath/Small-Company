@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.33.0';
-const APP_UPDATED_AT = '2026-12-28 09:28';
+const APP_VERSION = 'v1.34.0';
+const APP_UPDATED_AT = '2026-12-28 13:18';
 
 if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
   window.addEventListener('load', () => {
@@ -3888,7 +3888,10 @@ function renderAttendance() {
                   <td><strong>${escapeHtml(r.userName)}</strong><div class="muted">${escapeHtml(r.staffId || '')}</div></td>
                   <td>${r.checkInTime ? formatTime(r.checkInTime) : '-'}</td>
                   <td>${r.checkOutTime ? formatTime(r.checkOutTime) : '-'}</td>
-                  <td><span class="badge ${r.status === 'Late' ? 'badge-yellow' : 'badge-green'}">${escapeHtml(r.status || 'On Time')}</span></td>
+                  <td>
+                    <span class="badge ${r.status === 'Late' ? 'badge-yellow' : 'badge-green'}">${escapeHtml(r.status || 'On Time')}</span>
+                    ${r.note ? `<div class="muted" style="font-size:11px;margin-top:3px;">📝 ${escapeHtml(r.note)}</div>` : ''}
+                  </td>
                 </tr>
               `).join('')}
             </tbody>
@@ -3955,10 +3958,43 @@ async function handleAttendanceCheck(mode) {
   if (hasZone) {
     const dist = haversineMeters(gps.lat, gps.lng, cfg.zoneLat, cfg.zoneLng);
     if (dist > cfg.zoneRadius) {
-      return showToast(`You are outside the Check-In/Out zone (${dist}m away, max ${cfg.zoneRadius}m).`, 'error');
+      window._pendingOutsideCheck = { mode, gps, dist, limit: cfg.zoneRadius };
+      const label = mode === 'IN' ? 'Check In' : 'Check Out';
+      openModal(`Outside Zone — ${label}`, `
+        <div style="text-align:center;padding:6px 4px 4px;">
+          <div style="width:52px;height:52px;border-radius:50%;background:#fef3c7;color:#d97706;display:inline-flex;align-items:center;justify-content:center;font-size:24px;margin-bottom:10px;border:1px solid #fde68a;">📍</div>
+          <div style="font-size:16.5px;font-weight:700;margin-bottom:6px;">Are you sure you want to ${label.toLowerCase()} outside zone?</div>
+          <p class="muted" style="font-size:13px;margin-bottom:14px;">You are currently <strong>${dist}m</strong> away from office (limit ${cfg.zoneRadius}m). If you continue, it will be recorded with an Outside Zone remark.</p>
+          <div class="form-group" style="text-align:left;margin-bottom:14px;">
+            <label>Remark / Reason (optional)</label>
+            <input type="text" id="outside-zone-remark" placeholder="e.g. Client visit, delivery, field work..." />
+          </div>
+          <div class="flex" style="gap:10px;">
+            <button type="button" class="btn btn-secondary" style="flex:1;border-radius:10px;" onclick="closeModal()">Cancel</button>
+            <button type="button" class="btn btn-primary" style="flex:1;border-radius:10px;" onclick="confirmOutsideZoneCheck()">Yes, ${label}</button>
+          </div>
+        </div>
+      `);
+      return;
     }
   }
 
+  await submitAttendanceCheck(mode, gps, '');
+}
+
+async function confirmOutsideZoneCheck() {
+  const pending = window._pendingOutsideCheck;
+  if (!pending) return closeModal();
+  const userRemark = (document.getElementById('outside-zone-remark')?.value || '').trim();
+  const baseRemark = `Outside Zone (${pending.dist}m / limit ${pending.limit}m)`;
+  const fullRemark = userRemark ? `${baseRemark}: ${userRemark}` : baseRemark;
+  window._pendingOutsideCheck = null;
+  closeModal();
+  await submitAttendanceCheck(pending.mode, pending.gps, fullRemark);
+}
+
+async function submitAttendanceCheck(mode, gps, note = '') {
+  const cfg = getAttendanceCfg();
   const nowDate = new Date();
   const today = nowDate.toISOString().slice(0, 10);
   let status = 'On Time';
@@ -3979,7 +4015,8 @@ async function handleAttendanceCheck(mode) {
     mode,
     lat: gps.lat,
     lng: gps.lng,
-    status
+    status,
+    note
   });
   if (!res.ok) return showToast(res.error, 'error');
   const idx = state.attendance.findIndex(r => r.id === res.record.id);
