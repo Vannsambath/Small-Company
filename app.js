@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.68.0';
-const APP_UPDATED_AT = '2026-12-28 22:55';
+const APP_VERSION = 'v1.69.0';
+const APP_UPDATED_AT = '2026-12-28 23:02';
 
 const IMAGE_UPLOAD_MAX_DIM = 1200;
 const IMAGE_UPLOAD_QUALITY = 0.82;
@@ -5394,16 +5394,32 @@ function haversineMeters(lat1, lon1, lat2, lon2) {
   return Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
 }
 
+function getLocalDateStr(d = new Date()) {
+  const dt = (d instanceof Date) ? d : new Date(d);
+  if (isNaN(dt)) return new Date().toISOString().slice(0, 10);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+}
+
+function normalizeAttDate(val) {
+  const s = String(val || '').trim();
+  if (!s) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const dt = new Date(s);
+  if (!isNaN(dt)) return getLocalDateStr(dt);
+  return s.slice(0, 10);
+}
+
 function renderAttendance() {
   const cfg = getAttendanceCfg();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getLocalDateStr();
   const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const todayDay = dayNames[new Date().getDay()];
   const todayHoliday = cfg.holidays.find(h => h.date === today);
   const isWorkDay = cfg.workDays.includes(todayDay) && !todayHoliday;
 
-  const myRecords = state.attendance.filter(r => r.userId === state.user.id);
-  const todayRec = myRecords.find(r => r.date === today);
+  const myRecords = state.attendance.filter(r => String(r.userId) === String(state.user.id));
+  const todayRec = myRecords.find(r => normalizeAttDate(r.date) === today)
+    || myRecords.find(r => r.checkInTime && getLocalDateStr(r.checkInTime) === today);
   const myLeaves = state.approvals.filter(a => a.requesterId === state.user.id && (a.type === 'Leave' || a.type === 'Leave / OT'));
 
   const hasZone = cfg.zoneLat !== null && cfg.zoneLng !== null;
@@ -5480,7 +5496,7 @@ function renderAttendance() {
             <tbody>
               ${allRecords.length === 0 ? '<tr><td colspan="5" class="muted">No attendance records yet.</td></tr>' : [...allRecords].reverse().slice(0, 20).map(r => `
                 <tr>
-                  <td>${escapeHtml(r.date)}</td>
+                  <td>${escapeHtml(normalizeAttDate(r.date))}</td>
                   <td><strong>${escapeHtml(r.userName)}</strong><div class="muted">${escapeHtml(r.staffId || '')}</div></td>
                   <td>${r.checkInTime ? formatTime(r.checkInTime) : '-'}</td>
                   <td>${r.checkOutTime ? formatTime(r.checkOutTime) : '-'}</td>
@@ -5592,7 +5608,7 @@ async function confirmOutsideZoneCheck() {
 async function submitAttendanceCheck(mode, gps, note = '') {
   const cfg = getAttendanceCfg();
   const nowDate = new Date();
-  const today = nowDate.toISOString().slice(0, 10);
+  const today = getLocalDateStr(nowDate);
   let status = 'On Time';
   if (mode === 'IN') {
     const [sh, sm] = cfg.workStart.split(':').map(Number);
