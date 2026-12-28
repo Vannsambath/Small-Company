@@ -365,19 +365,37 @@ tr:hover td { background: #fafbfd; }
   font-size: 11px; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center;
   z-index: 3;
 }
+.n8n-node-dup {
+  position: absolute; top: -7px; right: 16px; width: 20px; height: 20px;
+  border-radius: 50%; border: 1px solid #bfdbfe; background: #eff6ff; color: #2563eb;
+  font-size: 11px; font-weight: 700; cursor: pointer; display: flex; align-items: center; justify-content: center;
+  z-index: 3; padding: 0;
+}
+.n8n-node-dup:hover { background: #2563eb; color: #ffffff; border-color: #2563eb; }
 .n8n-port-plus {
   position: absolute; width: 18px; height: 18px; border-radius: 50%;
   border: 1.5px solid #93c5fd; background: #ffffff; color: #2563eb;
-  font-size: 13px; font-weight: 700; line-height: 1; cursor: pointer;
+  font-size: 13px; font-weight: 700; line-height: 1; cursor: crosshair;
   display: flex; align-items: center; justify-content: center;
   box-shadow: 0 2px 6px rgba(15, 23, 42, 0.12); z-index: 2; padding: 0;
   transition: background 0.14s ease, color 0.14s ease, transform 0.12s ease;
 }
 .n8n-port-plus:hover { background: #2563eb; color: #ffffff; border-color: #2563eb; transform: scale(1.15); }
+.n8n-port-dot {
+  position: absolute; width: 12px; height: 12px; border-radius: 50%;
+  border: 2px solid #ffffff; background: #64748b; cursor: crosshair;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.25); z-index: 2; padding: 0;
+  transition: background 0.14s ease, transform 0.12s ease;
+}
+.n8n-port-dot:hover { background: #2563eb; transform: scale(1.25); }
 .n8n-port-plus.top { top: -9px; left: 50%; margin-left: -9px; }
 .n8n-port-plus.bottom { bottom: -9px; left: 50%; margin-left: -9px; }
 .n8n-port-plus.left { left: -9px; top: 50%; margin-top: -9px; }
 .n8n-port-plus.right { right: -9px; top: 50%; margin-top: -9px; }
+.n8n-port-dot.top { top: -6px; left: 50%; margin-left: -6px; }
+.n8n-port-dot.bottom { bottom: -6px; left: 50%; margin-left: -6px; }
+.n8n-port-dot.left { left: -6px; top: 50%; margin-top: -6px; }
+.n8n-port-dot.right { right: -6px; top: 50%; margin-top: -6px; }
 .n8n-conn {
   width: 34px; height: 24px; display: flex; align-items: center; justify-content: center; flex-shrink: 0; position: relative;
 }
@@ -582,6 +600,21 @@ tr:hover td { background: #fafbfd; }
   overflow-y: auto; box-shadow: var(--shadow-lg); border: 1px solid var(--border);
 }
 .modal.modal-full { max-width: 92vw; width: 960px; }
+.modal.modal-fullscreen {
+  width: 100vw; max-width: 100vw; height: 100vh; max-height: 100vh;
+  border-radius: 0; display: flex; flex-direction: column;
+}
+.modal.modal-fullscreen .modal-body {
+  flex: 1; overflow-y: auto; display: flex; flex-direction: column; padding: 14px;
+}
+.modal.modal-fullscreen form {
+  flex: 1; display: flex; flex-direction: column; min-height: 0; gap: 10px;
+}
+.modal.modal-fullscreen .n8n-studio {
+  flex: 1; min-height: 0;
+}
+.modal.modal-fullscreen .n8n-flow-canvas { min-height: 100%; max-height: none; margin-bottom: 0; }
+.modal.modal-fullscreen .n8n-palette { max-height: 100%; }
 .modal-header { padding: 14px 18px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; position: sticky; top: 0; background: var(--surface); }
 .modal-body { padding: 18px; }
 

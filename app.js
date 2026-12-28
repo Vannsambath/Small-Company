@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.41.0';
-const APP_UPDATED_AT = '2026-12-28 14:22';
+const APP_VERSION = 'v1.44.0';
+const APP_UPDATED_AT = '2026-12-28 14:38';
 
 if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
   window.addEventListener('load', () => {
@@ -3830,15 +3830,19 @@ function renderAprEdgesSvg() {
   const st = window._aprStudio;
   if (!svg || !stage || !st) return;
 
-  let maxW = 680;
-  let maxH = 325;
+  let maxW = stage.clientWidth || 680;
+  let maxH = stage.clientHeight || 325;
   st.nodes.forEach(n => {
     maxW = Math.max(maxW, n.x + 165);
     maxH = Math.max(maxH, n.y + 135);
   });
   stage.style.minWidth = maxW + 'px';
   stage.style.minHeight = maxH + 'px';
-  svg.setAttribute('viewBox', `0 0 ${maxW} ${maxH}`);
+  svg.setAttribute('width', String(maxW));
+  svg.setAttribute('height', String(maxH));
+  svg.style.width = maxW + 'px';
+  svg.style.height = maxH + 'px';
+  svg.removeAttribute('viewBox');
 
   let html = '';
   st.edges.forEach(ed => {
@@ -3870,7 +3874,19 @@ function renderAprEdgesSvg() {
       html += `<text x="${mx}" y="${my}" text-anchor="middle" font-size="10" font-weight="700" fill="${col}">${escapeHtml(ed.label)}</text>`;
     }
   });
+  if (_aprWire && _aprWire.moved) {
+    html += `<path d="M ${_aprWire.startX} ${_aprWire.startY} L ${_aprWire.curX} ${_aprWire.curY}" fill="none" stroke="#2563eb" stroke-width="2.2" stroke-dasharray="5,4"/>`;
+  }
   svg.innerHTML = html;
+}
+
+function isAprPortConnected(nodeId, side) {
+  const st = window._aprStudio;
+  if (!st) return false;
+  return st.edges.some(ed =>
+    (ed.from === nodeId && (ed.fromSide || 'right') === side) ||
+    (ed.to === nodeId && (ed.toSide || 'left') === side)
+  );
 }
 
 function renderApprovalFlowCanvas() {
@@ -3878,12 +3894,14 @@ function renderApprovalFlowCanvas() {
   const subjects = getApprovalSubjects();
   const subjMeta = subjects.find(s => s.key === st.type) || subjects[0] || DEFAULT_APPROVAL_SUBJECTS[0];
 
-  const fourPlusPorts = (nodeId) => `
-    <button type="button" class="n8n-port-plus top" onmousedown="event.stopPropagation()" ontouchstart="event.stopPropagation()" onclick="event.stopPropagation();addAprNodeAt('${nodeId}', 'top')" title="Add Node Top">+</button>
-    <button type="button" class="n8n-port-plus right" onmousedown="event.stopPropagation()" ontouchstart="event.stopPropagation()" onclick="event.stopPropagation();addAprNodeAt('${nodeId}', 'right')" title="Add Node Right">+</button>
-    <button type="button" class="n8n-port-plus bottom" onmousedown="event.stopPropagation()" ontouchstart="event.stopPropagation()" onclick="event.stopPropagation();addAprNodeAt('${nodeId}', 'bottom')" title="Add Node Bottom">+</button>
-    <button type="button" class="n8n-port-plus left" onmousedown="event.stopPropagation()" ontouchstart="event.stopPropagation()" onclick="event.stopPropagation();addAprNodeAt('${nodeId}', 'left')" title="Add Node Left">+</button>
-  `;
+  const dupIcon = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`;
+  const fourPlusPorts = (nodeId) => ['top', 'right', 'bottom', 'left'].map(side => {
+    const connected = isAprPortConnected(nodeId, side);
+    if (connected) {
+      return `<button type="button" class="n8n-port-dot ${side}" onmousedown="startAprWireDrag(event, '${nodeId}', '${side}', true)" ontouchstart="startAprWireDrag(event, '${nodeId}', '${side}', true)" title="Drag to connect more"></button>`;
+    }
+    return `<button type="button" class="n8n-port-plus ${side}" onmousedown="startAprWireDrag(event, '${nodeId}', '${side}', false)" ontouchstart="startAprWireDrag(event, '${nodeId}', '${side}', false)" title="Click to add or Drag to connect">+</button>`;
+  }).join('');
 
   const nodesHtml = st.nodes.map(n => {
     if (n.kind === 'subject') {
@@ -3892,6 +3910,7 @@ function renderApprovalFlowCanvas() {
           <div id="apr-node-${n.id}" class="n8n-drop-zone" style="position:absolute;left:${n.x}px;top:${n.y}px;z-index:2;cursor:grab;"
             onmousedown="startAprNodeDrag(event, '${n.id}')" ontouchstart="startAprNodeDrag(event, '${n.id}')"
             ondragover="onAprDragOver(event)" ondragleave="onAprDragLeave(event)" ondrop="onAprDrop(event)">
+            ${fourPlusPorts(n.id)}
             <span style="font-size:18px;margin-bottom:2px;">⬇</span>
             <span>Drop Subject Here</span>
           </div>
@@ -3901,6 +3920,7 @@ function renderApprovalFlowCanvas() {
         <div id="apr-node-${n.id}" class="n8n-node ${st.selectedNode === n.id ? 'active-step' : ''}" style="left:${n.x}px;top:${n.y}px;"
           onmousedown="startAprNodeDrag(event, '${n.id}')" ontouchstart="startAprNodeDrag(event, '${n.id}')" onclick="selectAprStudioNode('${n.id}')">
           ${fourPlusPorts(n.id)}
+          <button type="button" class="n8n-node-dup" onmousedown="event.stopPropagation()" onclick="event.stopPropagation();duplicateAprNode('${n.id}')" title="Duplicate">${dupIcon}</button>
           <button type="button" class="n8n-node-remove" onmousedown="event.stopPropagation()" onclick="event.stopPropagation();clearAprSubjectNode()" title="Remove">×</button>
           <div class="n8n-node-icon" style="background:${subjMeta.bg};color:${subjMeta.color};">${subjMeta.icon}</div>
           <div class="n8n-node-title">${escapeHtml(st.type)}</div>
@@ -3915,6 +3935,7 @@ function renderApprovalFlowCanvas() {
         <div id="apr-node-${n.id}" class="n8n-node ${st.selectedNode === n.id ? 'active-step' : ''}" style="left:${n.x}px;top:${n.y}px;"
           onmousedown="startAprNodeDrag(event, '${n.id}')" ontouchstart="startAprNodeDrag(event, '${n.id}')" onclick="selectAprStudioNode('${n.id}')">
           ${fourPlusPorts(n.id)}
+          <button type="button" class="n8n-node-dup" onmousedown="event.stopPropagation()" onclick="event.stopPropagation();duplicateAprNode('${n.id}')" title="Duplicate">${dupIcon}</button>
           ${totalApr > 1 ? `<button type="button" class="n8n-node-remove" onmousedown="event.stopPropagation()" onclick="event.stopPropagation();removeAprNodeById('${n.id}')" title="Remove Step">×</button>` : ''}
           <div class="n8n-node-icon" style="background:#dbeafe;color:#2563eb;">👤</div>
           <div class="n8n-node-title">Approver ${aprIdx + 1}</div>
@@ -3929,6 +3950,7 @@ function renderApprovalFlowCanvas() {
         <div id="apr-node-${n.id}" class="n8n-node" style="left:${n.x}px;top:${n.y}px;"
           onmousedown="startAprNodeDrag(event, '${n.id}')" ontouchstart="startAprNodeDrag(event, '${n.id}')">
           ${fourPlusPorts(n.id)}
+          <button type="button" class="n8n-node-dup" onmousedown="event.stopPropagation()" onclick="event.stopPropagation();duplicateAprNode('${n.id}')" title="Duplicate">${dupIcon}</button>
           <div class="n8n-node-icon" style="background:#fef3c7;color:#d97706;">🔀</div>
           <div class="n8n-node-title">IF Decision</div>
           <div class="n8n-node-sub">Approve / Reject</div>
@@ -3940,6 +3962,7 @@ function renderApprovalFlowCanvas() {
         <div id="apr-node-${n.id}" class="n8n-node" style="left:${n.x}px;top:${n.y}px;width:112px;padding:8px 6px;border-color:#86efac;"
           onmousedown="startAprNodeDrag(event, '${n.id}')" ontouchstart="startAprNodeDrag(event, '${n.id}')">
           ${fourPlusPorts(n.id)}
+          <button type="button" class="n8n-node-dup" onmousedown="event.stopPropagation()" onclick="event.stopPropagation();duplicateAprNode('${n.id}')" title="Duplicate">${dupIcon}</button>
           <div class="n8n-node-icon" style="width:28px;height:28px;font-size:14px;background:#dcfce7;color:#16a34a;margin-bottom:4px;">✅</div>
           <div class="n8n-node-title" style="font-size:11.5px;">Approved</div>
         </div>
@@ -3949,6 +3972,7 @@ function renderApprovalFlowCanvas() {
       <div id="apr-node-${n.id}" class="n8n-node" style="left:${n.x}px;top:${n.y}px;width:112px;padding:8px 6px;border-color:#fca5a5;"
         onmousedown="startAprNodeDrag(event, '${n.id}')" ontouchstart="startAprNodeDrag(event, '${n.id}')">
         ${fourPlusPorts(n.id)}
+        <button type="button" class="n8n-node-dup" onmousedown="event.stopPropagation()" onclick="event.stopPropagation();duplicateAprNode('${n.id}')" title="Duplicate">${dupIcon}</button>
         <div class="n8n-node-icon" style="width:28px;height:28px;font-size:14px;background:#fee2e2;color:#dc2626;margin-bottom:4px;">❌</div>
         <div class="n8n-node-title" style="font-size:11.5px;">Rejected</div>
       </div>
@@ -3965,6 +3989,83 @@ function renderApprovalFlowCanvas() {
 }
 
 let _aprDrag = null;
+let _aprWire = null;
+
+function startAprWireDrag(e, nodeId, side, isConnected) {
+  e.stopPropagation();
+  const stage = document.getElementById('apr-free-stage');
+  const nodeEl = document.getElementById('apr-node-' + nodeId);
+  if (!stage || !nodeEl) return;
+  const pt = e.touches ? e.touches[0] : e;
+  const p = getAprPortCoord(nodeEl, side);
+  _aprWire = {
+    fromId: nodeId,
+    fromSide: side,
+    isConnected,
+    startClientX: pt.clientX,
+    startClientY: pt.clientY,
+    startX: p.x,
+    startY: p.y,
+    curX: p.x,
+    curY: p.y,
+    moved: false
+  };
+  if (!e.touches) e.preventDefault();
+}
+
+function finishAprWireDrag(clientX, clientY) {
+  if (!_aprWire) return;
+  const w = _aprWire;
+  _aprWire = null;
+  if (!w.moved) {
+    if (!w.isConnected) addAprNodeAt(w.fromId, w.fromSide);
+    else renderAprEdgesSvg();
+    return;
+  }
+  const st = window._aprStudio;
+  if (!st) return;
+  const target = st.nodes.find(n => {
+    if (n.id === w.fromId) return false;
+    const el = document.getElementById('apr-node-' + n.id);
+    if (!el) return false;
+    const r = el.getBoundingClientRect();
+    return clientX >= r.left - 18 && clientX <= r.right + 18 && clientY >= r.top - 18 && clientY <= r.bottom + 18;
+  });
+  if (target) {
+    const el = document.getElementById('apr-node-' + target.id);
+    const r = el.getBoundingClientRect();
+    const dLeft = Math.abs(clientX - r.left);
+    const dRight = Math.abs(clientX - r.right);
+    const dTop = Math.abs(clientY - r.top);
+    const dBot = Math.abs(clientY - r.bottom);
+    const minD = Math.min(dLeft, dRight, dTop, dBot);
+    const toSide = minD === dLeft ? 'left' : minD === dRight ? 'right' : minD === dTop ? 'top' : 'bottom';
+    const exists = st.edges.some(ed => ed.from === w.fromId && ed.to === target.id && ed.fromSide === w.fromSide && ed.toSide === toSide);
+    if (!exists) {
+      st.edges.push({ from: w.fromId, to: target.id, fromSide: w.fromSide, toSide, color: '#2563eb' });
+    }
+    refreshAprStudio();
+  } else {
+    renderAprEdgesSvg();
+  }
+}
+
+function duplicateAprNode(nodeId) {
+  const st = window._aprStudio;
+  if (!st) return;
+  const src = st.nodes.find(n => n.id === nodeId);
+  if (!src) return;
+  const newId = 'apr_' + (st.nextId++);
+  const copyKind = src.kind === 'subject' ? 'approver' : src.kind;
+  st.nodes.push({
+    id: newId,
+    kind: copyKind,
+    x: src.x + 28,
+    y: src.y + 118,
+    userId: src.userId || state.users[0]?.id || ''
+  });
+  refreshAprStudio();
+}
 
 function startAprNodeDrag(e, nodeId) {
   if (e.target && ['SELECT', 'OPTION', 'BUTTON'].includes(e.target.tagName)) return;
@@ -3983,6 +4084,19 @@ function startAprNodeDrag(e, nodeId) {
 }
 
 window.addEventListener('mousemove', (e) => {
+  if (_aprWire) {
+    const stage = document.getElementById('apr-free-stage');
+    if (stage) {
+      const sr = stage.getBoundingClientRect();
+      _aprWire.curX = e.clientX - sr.left;
+      _aprWire.curY = e.clientY - sr.top;
+      if (Math.hypot(e.clientX - _aprWire.startClientX, e.clientY - _aprWire.startClientY) > 6) {
+        _aprWire.moved = true;
+      }
+      renderAprEdgesSvg();
+    }
+    return;
+  }
   if (!_aprDrag) return;
   const dx = e.clientX - _aprDrag.startX;
   const dy = e.clientY - _aprDrag.startY;
@@ -3993,9 +4107,26 @@ window.addEventListener('mousemove', (e) => {
   renderAprEdgesSvg();
 });
 
-window.addEventListener('mouseup', () => { _aprDrag = null; });
+window.addEventListener('mouseup', (e) => {
+  if (_aprWire) finishAprWireDrag(e.clientX, e.clientY);
+  _aprDrag = null;
+});
 
 window.addEventListener('touchmove', (e) => {
+  if (_aprWire && e.touches && e.touches[0]) {
+    const pt = e.touches[0];
+    const stage = document.getElementById('apr-free-stage');
+    if (stage) {
+      const sr = stage.getBoundingClientRect();
+      _aprWire.curX = pt.clientX - sr.left;
+      _aprWire.curY = pt.clientY - sr.top;
+      if (Math.hypot(pt.clientX - _aprWire.startClientX, pt.clientY - _aprWire.startClientY) > 6) {
+        _aprWire.moved = true;
+      }
+      renderAprEdgesSvg();
+    }
+    return;
+  }
   if (!_aprDrag || !e.touches || !e.touches[0]) return;
   const pt = e.touches[0];
   _aprDrag.node.x = Math.max(8, Math.round(_aprDrag.origX + (pt.clientX - _aprDrag.startX)));
@@ -4005,7 +4136,13 @@ window.addEventListener('touchmove', (e) => {
   renderAprEdgesSvg();
 }, { passive: true });
 
-window.addEventListener('touchend', () => { _aprDrag = null; });
+window.addEventListener('touchend', (e) => {
+  if (_aprWire) {
+    const pt = (e.changedTouches && e.changedTouches[0]) || { clientX: 0, clientY: 0 };
+    finishAprWireDrag(pt.clientX, pt.clientY);
+  }
+  _aprDrag = null;
+});
 
 function addAprNodeAt(anchorId, side) {
   const st = window._aprStudio;
@@ -4043,9 +4180,7 @@ function updateAprNodeUser(nodeId, userId) {
 
 function renderAprNodeInspector() {
   const st = window._aprStudio;
-  if (!st || !st.subjectDropped) {
-    return `<div class="n8n-node-inspector muted" style="text-align:center;">Drag a <strong>Subject</strong> from the right (or tap it) and drop it on the left flow to enter details below.</div>`;
-  }
+  if (!st || !st.subjectDropped) return '';
   return `
     <div class="n8n-node-inspector">
       <div class="flex-between mb-1">
@@ -4176,7 +4311,7 @@ function openNewApprovalModal() {
         ${renderAprNodeInspector()}
       </div>
     </form>
-  `, true);
+  `, 'screen');
   setTimeout(renderAprEdgesSvg, 30);
 }
 
@@ -6212,12 +6347,17 @@ function openModal(title, bodyHtml, isFull = false) {
   document.getElementById('modal-title').textContent = title;
   document.getElementById('modal-body').innerHTML = bodyHtml;
   const modalEl = document.querySelector('#modal-backdrop .modal');
-  if (modalEl) modalEl.classList.toggle('modal-full', Boolean(isFull));
+  if (modalEl) {
+    modalEl.classList.toggle('modal-full', isFull === true);
+    modalEl.classList.toggle('modal-fullscreen', isFull === 'screen');
+  }
   document.getElementById('modal-backdrop').classList.remove('hidden');
 }
 
 function closeModal(e) {
   if (e && e.target !== document.getElementById('modal-backdrop')) return;
+  const modalEl = document.querySelector('#modal-backdrop .modal');
+  if (modalEl) modalEl.classList.remove('modal-full', 'modal-fullscreen');
   const bodyEl = document.getElementById('modal-body');
   if (bodyEl) {
     bodyEl.querySelectorAll('video, audio').forEach(el => { try { el.pause(); } catch (err) {} });
