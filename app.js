@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.29.0';
-const APP_UPDATED_AT = '2026-12-28 00:05';
+const APP_VERSION = 'v1.30.0';
+const APP_UPDATED_AT = '2026-12-28 00:12';
 
 const DEFAULT_SHEET_URL = 'https://script.google.com/macros/s/AKfycbyO6q3Fdm6kZ3ot23udem_y5jMmKvm_2-58eynnyyVHHmCSckmgQqLufpdeKVZD7fV6/exec';
 
@@ -1064,7 +1064,8 @@ function startSessionHeartbeat() {
     if (!state.user || !state.user.sessionToken) return;
     try {
       if (state.user.companyId) {
-        await syncFromBackend(false, 'chat');
+        const targetPart = state.currentPage || 'dashboard';
+        await syncFromBackend(false, targetPart);
       } else {
         const res = await apiRequest('checkSession', { userId: state.user.id, sessionToken: state.user.sessionToken });
         if (res && res.sessionExpired) forceLogoutOtherDevice(res.error);
@@ -1224,7 +1225,10 @@ async function syncFromBackend(notify = false, section = '') {
     saveLocalCache();
     document.getElementById('sidebar-company-name').textContent = state.company ? state.company.name : 'My Company';
     updateBadges();
-    if (notify || state.currentPage !== 'chat' || section !== 'chat' || chatChanged || usersChanged) {
+    const activeEl = document.activeElement;
+    const pageContainer = document.getElementById('page-container');
+    const editingInPage = Boolean(!notify && activeEl && pageContainer && pageContainer.contains(activeEl) && ['INPUT', 'TEXTAREA', 'SELECT'].includes(activeEl.tagName) && state.currentPage !== 'chat');
+    if (!editingInPage && (notify || state.currentPage !== 'chat' || section !== 'chat' || chatChanged || usersChanged)) {
       renderCurrentPage();
     }
     if (notify) showToast(section && section !== 'dashboard' ? `Synced ${section}` : 'Synced with data store', 'success');
