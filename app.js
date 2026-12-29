@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.70.0';
-const APP_UPDATED_AT = '2026-12-28 23:08';
+const APP_VERSION = 'v1.72.0';
+const APP_UPDATED_AT = '2026-12-29 11:13';
 
 const IMAGE_UPLOAD_MAX_DIM = 1200;
 const IMAGE_UPLOAD_QUALITY = 0.82;
@@ -5704,13 +5704,20 @@ async function submitLeaveRequest(e) {
 function renderProducts() {
   return `
     <div class="card">
+      <div class="card-header">
+        <div class="card-title">Products (${state.products.length})</div>
+        <div class="flex" style="gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="create20SampleProducts()">⚡ Create 20 Products</button>
+          <button type="button" class="btn btn-primary btn-sm" onclick="openProductModal()">+ Add Product</button>
+        </div>
+      </div>
       <div class="table-wrap">
         <table>
           <thead>
             <tr><th>SKU</th><th>Product Name</th><th>Category</th><th>Unit</th><th>Cost</th><th>Price</th><th>Stock</th><th>Status</th><th>Action</th></tr>
           </thead>
           <tbody>
-            ${state.products.map(p => `
+            ${state.products.length === 0 ? '<tr><td colspan="9" class="muted">No products yet.</td></tr>' : state.products.map(p => `
               <tr>
                 <td><code>${escapeHtml(p.sku)}</code></td>
                 <td><strong>${escapeHtml(p.name)}</strong></td>
@@ -5730,13 +5737,124 @@ function renderProducts() {
   `;
 }
 
+async function create20SampleProducts() {
+  if (!confirm('Create 20 products with auto SKU into your inventory?')) return;
+  const presets = [
+    { name: 'A4 Copy Paper (500 Sheets)', category: 'Office Supplies', unit: 'ream', reorderLevel: 10, cost: 3.20, price: 4.50, stock: 50 },
+    { name: 'Blue Ballpoint Pen (Box 12)', category: 'Office Supplies', unit: 'box', reorderLevel: 10, cost: 1.80, price: 3.00, stock: 40 },
+    { name: 'Heavy Duty Stapler', category: 'Office Supplies', unit: 'pcs', reorderLevel: 5, cost: 4.50, price: 7.50, stock: 20 },
+    { name: 'Sticky Notes Pack', category: 'Office Supplies', unit: 'pack', reorderLevel: 10, cost: 0.90, price: 1.80, stock: 60 },
+    { name: 'Whiteboard Marker Set', category: 'Office Supplies', unit: 'set', reorderLevel: 8, cost: 2.40, price: 4.20, stock: 30 },
+    { name: 'Wireless Mouse 2.4GHz', category: 'Electronics', unit: 'pcs', reorderLevel: 5, cost: 8.50, price: 14.00, stock: 25 },
+    { name: 'USB-C Fast Charging Cable', category: 'Electronics', unit: 'pcs', reorderLevel: 10, cost: 2.80, price: 6.00, stock: 45 },
+    { name: 'Mechanical Keyboard', category: 'Electronics', unit: 'pcs', reorderLevel: 3, cost: 24.00, price: 39.00, stock: 12 },
+    { name: 'LED Desk Lamp', category: 'Electronics', unit: 'pcs', reorderLevel: 4, cost: 11.00, price: 18.50, stock: 15 },
+    { name: '64GB USB Flash Drive', category: 'Electronics', unit: 'pcs', reorderLevel: 8, cost: 5.50, price: 9.90, stock: 35 },
+    { name: 'Bottled Drinking Water 500ml (Case 24)', category: 'Food & Beverage', unit: 'case', reorderLevel: 10, cost: 3.50, price: 5.50, stock: 30 },
+    { name: 'Arabica Coffee Beans 500g', category: 'Food & Beverage', unit: 'bag', reorderLevel: 5, cost: 7.50, price: 12.50, stock: 20 },
+    { name: 'Green Tea Box (25 Bags)', category: 'Food & Beverage', unit: 'box', reorderLevel: 6, cost: 2.20, price: 4.00, stock: 25 },
+    { name: 'Instant Noodle Cup (Pack 6)', category: 'Food & Beverage', unit: 'pack', reorderLevel: 8, cost: 3.00, price: 4.80, stock: 28 },
+    { name: 'Energy Drink 250ml (Case 24)', category: 'Food & Beverage', unit: 'case', reorderLevel: 5, cost: 14.00, price: 21.00, stock: 16 },
+    { name: 'Packing Tape 48mm', category: 'General', unit: 'roll', reorderLevel: 12, cost: 0.85, price: 1.50, stock: 80 },
+    { name: 'Cardboard Shipping Box (Medium)', category: 'General', unit: 'pcs', reorderLevel: 20, cost: 0.65, price: 1.20, stock: 100 },
+    { name: 'Hand Sanitizer 500ml', category: 'General', unit: 'bottle', reorderLevel: 10, cost: 2.50, price: 4.50, stock: 30 },
+    { name: 'Microfiber Cleaning Cloth', category: 'General', unit: 'pcs', reorderLevel: 10, cost: 0.75, price: 1.60, stock: 45 },
+    { name: 'Thermal Receipt Paper Roll', category: 'General', unit: 'roll', reorderLevel: 15, cost: 0.95, price: 1.90, stock: 60 }
+  ];
+
+  openModal('Creating 20 Products', `
+    <div style="text-align:center;padding:16px 8px;">
+      <div class="sync-icon" style="font-size:28px;animation:spin 0.8s linear infinite;margin-bottom:10px;">↻</div>
+      <div id="bulk-prd-status" style="font-weight:700;">Creating product 1 / ${presets.length}...</div>
+      <div class="muted mt-1">Please wait while saving to your inventory.</div>
+    </div>
+  `);
+
+  let created = 0;
+  for (let i = 0; i < presets.length; i++) {
+    const stEl = document.getElementById('bulk-prd-status');
+    if (stEl) stEl.textContent = `Creating product ${i + 1} / ${presets.length}...`;
+    const item = presets[i];
+    const res = await apiRequest('saveProduct', {
+      companyId: state.user.companyId,
+      sku: generateAutoSku(),
+      name: item.name,
+      category: item.category,
+      unit: item.unit,
+      reorderLevel: item.reorderLevel,
+      cost: item.cost,
+      price: item.price,
+      stock: item.stock,
+      status: 'Active'
+    });
+    if (res && res.ok && res.product) {
+      state.products.push(res.product);
+      created++;
+    }
+  }
+  saveLocalCache();
+  updateBadges();
+  closeModal();
+  renderCurrentPage();
+  showToast(`Created ${created} products!`, created > 0 ? 'success' : 'error');
+}
+
+function getProductCategories() {
+  const cid = state.user ? (state.user.companyId || 'default') : 'default';
+  let saved = [];
+  try {
+    const raw = localStorage.getItem('sc_product_categories_' + cid);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) saved = parsed;
+    }
+  } catch (e) {}
+  if (saved.length === 0) saved = ['General', 'Electronics', 'Office Supplies', 'Food & Beverage'];
+  const set = new Set(saved.map(x => String(x || '').trim()).filter(Boolean));
+  (state.products || []).forEach(p => {
+    const c = String(p.category || '').trim();
+    if (c) set.add(c);
+  });
+  return Array.from(set);
+}
+
+function saveProductCategories(list) {
+  const cid = state.user ? (state.user.companyId || 'default') : 'default';
+  const clean = Array.from(new Set(list.map(x => String(x || '').trim()).filter(Boolean)));
+  try { localStorage.setItem('sc_product_categories_' + cid, JSON.stringify(clean)); } catch (e) {}
+}
+
+function generateAutoSku() {
+  let maxNum = 0;
+  (state.products || []).forEach(p => {
+    const m = String(p.sku || '').match(/(\d+)\s*$/);
+    if (m) {
+      const n = parseInt(m[1], 10);
+      if (!isNaN(n) && n > maxNum) maxNum = n;
+    }
+  });
+  const next = Math.max(maxNum + 1, (state.products || []).length + 1);
+  return 'SKU-' + String(next).padStart(4, '0');
+}
+
 function openProductModal(productId = '') {
   const p = productId ? state.products.find(x => x.id === productId) : null;
+  const categories = getProductCategories();
+  const currentCat = p ? (p.category || 'General') : (categories[0] || 'General');
+  const autoSku = p ? p.sku : generateAutoSku();
   openModal(p ? 'Edit Product' : 'Add New Product', `
     <form onsubmit="submitProduct(event, '${productId}')">
       <div class="form-row">
-        <div class="form-group"><label>SKU</label><input type="text" id="prd-sku" value="${p ? escapeHtml(p.sku) : ''}" required /></div>
-        <div class="form-group"><label>Category</label><input type="text" id="prd-cat" value="${p ? escapeHtml(p.category) : 'General'}" required /></div>
+        <div class="form-group">
+          <label>SKU (Auto)</label>
+          <input type="text" id="prd-sku" value="${escapeHtml(autoSku)}" required />
+        </div>
+        <div class="form-group">
+          <label>Category</label>
+          <select id="prd-cat" required>
+            ${categories.map(c => `<option value="${escapeHtml(c)}" ${c === currentCat ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('')}
+          </select>
+        </div>
       </div>
       <div class="form-group"><label>Product Name</label><input type="text" id="prd-name" value="${p ? escapeHtml(p.name) : ''}" required /></div>
       <div class="form-row">
@@ -6553,6 +6671,30 @@ function renderSettings() {
           : `<span class="badge badge-green">✓ All permissions enabled — popup will not ask again</span>`}
       </div>
     `;
+  } else if (activeTab === 'categories' && isAdmin) {
+    const cats = getProductCategories();
+    contentHtml = `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-title">Product Categories (${cats.length})</div>
+            <div class="muted">Manage product categories available when adding or editing products</div>
+          </div>
+        </div>
+        <form onsubmit="addProductCategorySetting(event)" class="flex" style="gap:8px;margin-bottom:14px;">
+          <input type="text" id="new-cat-name" placeholder="New category name (e.g. Beverages, Spare Parts)..." required style="flex:1;padding:8px 12px;border:1px solid var(--border);border-radius:8px;font-size:13.5px;" />
+          <button type="submit" class="btn btn-primary btn-sm">+ Add Category</button>
+        </form>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;">
+          ${cats.map(c => `
+            <span class="badge badge-blue" style="display:inline-flex;align-items:center;gap:8px;padding:6px 12px;font-size:13px;">
+              <span>🏷️ ${escapeHtml(c)}</span>
+              ${c !== 'General' ? `<button type="button" onclick="deleteProductCategorySetting('${escapeHtml(c)}')" style="border:none;background:transparent;color:#dc2626;font-weight:800;cursor:pointer;font-size:14px;line-height:1;" title="Delete Category">×</button>` : ''}
+            </span>
+          `).join('')}
+        </div>
+      </div>
+    `;
   } else if (activeTab === 'attendance' && isAdmin) {
     const cfg = getAttendanceCfg();
     const allDays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -6756,6 +6898,9 @@ function renderSettings() {
           <span>🔐</span><span>App Permissions</span>
         </button>
         ${isAdmin ? `
+        <button type="button" class="settings-menu-btn ${activeTab === 'categories' ? 'active' : ''}" onclick="setSettingsTab('categories')">
+          <span>🏷️</span><span>Categories</span>
+        </button>
         <button type="button" class="settings-menu-btn ${activeTab === 'attendance' ? 'active' : ''}" onclick="setSettingsTab('attendance')">
           <span>🕒</span><span>Attendance</span>
         </button>
@@ -6775,6 +6920,32 @@ function renderSettings() {
       </div>
     </div>
   `;
+}
+
+function addProductCategorySetting(e) {
+  e.preventDefault();
+  if (!state.user || state.user.role !== 'Admin') return;
+  const inp = document.getElementById('new-cat-name');
+  const name = (inp ? inp.value : '').trim();
+  if (!name) return;
+  const list = getProductCategories();
+  if (list.some(c => c.toLowerCase() === name.toLowerCase())) {
+    return showToast('Category already exists.', 'error');
+  }
+  list.push(name);
+  saveProductCategories(list);
+  if (inp) inp.value = '';
+  renderCurrentPage();
+  showToast(`Category "${name}" added!`, 'success');
+}
+
+function deleteProductCategorySetting(catName) {
+  if (!state.user || state.user.role !== 'Admin') return;
+  if (catName === 'General') return;
+  const list = getProductCategories().filter(c => c !== catName);
+  saveProductCategories(list);
+  renderCurrentPage();
+  showToast(`Category "${catName}" removed.`, 'info');
 }
 
 function filterUsersList(val) {
