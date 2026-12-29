@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.134.0';
-const APP_UPDATED_AT = '2026-12-29 22:38';
+const APP_VERSION = 'v1.135.0';
+const APP_UPDATED_AT = '2026-12-29 22:48';
 
 function canStartSaleOrder() {
   const r = String(state.user?.role || '').trim().toLowerCase();
@@ -9300,7 +9300,7 @@ async function submitDriverReturn(e, orderId) {
   showToast('Return recorded & stock updated!', 'success');
 }
 
-function openDriverDeliveryChecklistModal(orderId) {
+function openDriverDeliveryChecklistModal(orderId, mode = 'start') {
   const o = state.saleOrders.find(x => x.id === orderId);
   if (!o) return;
   let items = [];
@@ -9321,7 +9321,7 @@ function openDriverDeliveryChecklistModal(orderId) {
             </td>
             <td><strong>× ${it.qty}</strong></td>
             <td style="text-align:right;">
-              <button type="button" class="btn btn-sm ${isChecked ? 'btn-success' : 'btn-secondary'}" onclick="toggleDriverDeliveryItemCheck('${o.id}', ${idx})">
+              <button type="button" class="btn btn-sm ${isChecked ? 'btn-success' : 'btn-secondary'}" onclick="toggleDriverDeliveryItemCheck('${o.id}', ${idx}, '${mode}')">
                 ${isChecked ? '✅ Checked' : '☐ Check'}
               </button>
             </td>
@@ -9344,7 +9344,7 @@ function openDriverDeliveryChecklistModal(orderId) {
 
       <div class="flex-between">
         <strong style="font-size:13px;">Items to Deliver (${checkedCount} / ${items.length} checked)</strong>
-        <button type="button" class="link-btn" onclick="checkAllDriverDeliveryItems('${o.id}', ${items.length})">✓ Check All</button>
+        <button type="button" class="link-btn" onclick="checkAllDriverDeliveryItems('${o.id}', ${items.length}, '${mode}')">✓ Check All</button>
       </div>
 
       <div style="border:1px solid var(--border);border-radius:10px;overflow:hidden;">
@@ -9356,36 +9356,40 @@ function openDriverDeliveryChecklistModal(orderId) {
         </table>
       </div>
 
-      <button type="button" class="btn btn-primary btn-full" onclick="confirmDriverDeliveryStart('${o.id}', ${items.length})">
-        🚚 Confirm Start Delivery → POD
+      <button type="button" class="btn btn-primary btn-full" onclick="confirmDriverDeliveryStart('${o.id}', ${items.length}, '${mode}')">
+        ${mode === 'pod' ? '✓ All Items Checked → Open POD' : '🚚 Confirm Start Delivery → POD'}
       </button>
     </div>
   `);
 }
 
-function toggleDriverDeliveryItemCheck(orderId, idx) {
+function toggleDriverDeliveryItemCheck(orderId, idx, mode = 'start') {
   window._driverLoadChecks = window._driverLoadChecks || {};
   if (!window._driverLoadChecks[orderId]) window._driverLoadChecks[orderId] = {};
   const k = String(idx);
   window._driverLoadChecks[orderId][k] = !window._driverLoadChecks[orderId][k];
-  openDriverDeliveryChecklistModal(orderId);
+  openDriverDeliveryChecklistModal(orderId, mode);
 }
 
-function checkAllDriverDeliveryItems(orderId, count) {
+function checkAllDriverDeliveryItems(orderId, count, mode = 'start') {
   window._driverLoadChecks = window._driverLoadChecks || {};
   window._driverLoadChecks[orderId] = {};
   for (let i = 0; i < count; i++) {
     window._driverLoadChecks[orderId][String(i)] = true;
   }
-  openDriverDeliveryChecklistModal(orderId);
+  openDriverDeliveryChecklistModal(orderId, mode);
 }
 
-async function confirmDriverDeliveryStart(orderId, count) {
+async function confirmDriverDeliveryStart(orderId, count, mode = 'start') {
   const chk = (window._driverLoadChecks && window._driverLoadChecks[orderId]) || {};
   for (let i = 0; i < count; i++) {
     if (!chk[String(i)]) {
-      return showToast('Please check all items before starting delivery.', 'error');
+      return showToast('Please check all items before continuing.', 'error');
     }
+  }
+  if (mode === 'pod') {
+    openPodModal(orderId, true);
+    return;
   }
   closeModal();
   await advanceOrderSimple(orderId, 'DeliveryStart', 'POD', 'Driver checked all items & started delivery');
@@ -9474,9 +9478,19 @@ function renderPodPhotoPreview() {
   `).join('');
 }
 
-function openPodModal(orderId) {
+function openPodModal(orderId, skipChecklist = false) {
   const o = state.saleOrders.find(x => x.id === orderId);
   if (!o) return;
+  if (!skipChecklist) {
+    let items = [];
+    try { items = JSON.parse(o.itemsJson || '[]'); } catch (e) {}
+    const chk = (window._driverLoadChecks && window._driverLoadChecks[orderId]) || {};
+    const allChecked = items.length === 0 || items.every((_, idx) => Boolean(chk[String(idx)]));
+    if (!allChecked) {
+      openDriverDeliveryChecklistModal(orderId, 'pod');
+      return;
+    }
+  }
   window._podPendingPhotos = [];
   const ex = getDriverOrderExtras()[o.id] || {};
   const remaining = Math.max(0, Number(o.totalAmount || 0) - Number(ex.paidAmount || 0));
