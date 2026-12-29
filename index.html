@@ -7,10 +7,10 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <title>Small Company — Operations & Google Sheets ERP</title>
-  <link rel="manifest" href="manifest.webmanifest?v=1.103.0" />
+  <link rel="manifest" href="manifest.webmanifest?v=1.104.0" />
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png" />
   <link rel="apple-touch-icon" href="icon-192.png" />
-  <link rel="stylesheet" href="styles.css?v=1.103.0" />
+  <link rel="stylesheet" href="styles.css?v=1.104.0" />
 </head>
 <body>
   <!-- Toast Notifications -->
@@ -206,6 +206,17 @@
       <div id="page-container" class="page-container">
         <!-- Rendered dynamically by app.js -->
       </div>
+      <nav id="driver-bottom-nav" class="driver-bottom-nav hidden">
+        <button type="button" class="driver-bnav-btn" data-page="delivery" onclick="navigate('delivery')">
+          <span>🚚</span><span>Delivery</span>
+        </button>
+        <button type="button" class="driver-bnav-btn" data-page="chat" onclick="navigate('chat')">
+          <span>💬</span><span>Chat</span>
+        </button>
+        <button type="button" class="driver-bnav-btn" data-page="attendance" onclick="navigate('attendance')">
+          <span>🕒</span><span>Attendance</span>
+        </button>
+      </nav>
     </main>
   </div>
 
@@ -220,7 +231,7 @@
     </div>
   </div>
 
-  <script src="code-template.js?v=1.103.0"></script>
-  <script src="app.js?v=1.103.0"></script>
+  <script src="code-template.js?v=1.104.0"></script>
+  <script src="app.js?v=1.104.0"></script>
 </body>
 </html>

@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.103.0';
-const APP_UPDATED_AT = '2026-12-29 14:36';
+const APP_VERSION = 'v1.104.0';
+const APP_UPDATED_AT = '2026-12-29 14:43';
 
 function canStartSaleOrder() {
   const r = String(state.user?.role || '').trim().toLowerCase();
@@ -921,6 +921,12 @@ async function enterApp() {
   if (syncBtn) syncBtn.classList.toggle('hidden', state.user.role !== 'Admin');
   const navCompany = document.getElementById('nav-company');
   if (navCompany) navCompany.classList.toggle('hidden', state.user.role !== 'Admin');
+  const isDriver = state.user.role === 'Delivery';
+  document.body.classList.toggle('driver-mobile-mode', isDriver);
+  const navDash = document.querySelector('.nav-item[data-page="dashboard"]');
+  if (navDash) navDash.classList.toggle('hidden', isDriver);
+  const bnav = document.getElementById('driver-bottom-nav');
+  if (bnav) bnav.classList.toggle('hidden', !isDriver);
   applySidebarLayout();
   startSessionHeartbeat();
   loadLocalCache();
@@ -1364,6 +1370,9 @@ function navigate(page) {
   if (page === 'company' && state.user && state.user.role !== 'Admin') {
     page = 'dashboard';
   }
+  if (page === 'dashboard' && state.user && state.user.role === 'Delivery') {
+    page = 'delivery';
+  }
   state.currentPage = page;
   if (page === 'chat') {
     state.unreadChat = 0;
@@ -1371,6 +1380,9 @@ function navigate(page) {
     if (b) b.classList.add('hidden');
   }
   document.querySelectorAll('.nav-item').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.page === page);
+  });
+  document.querySelectorAll('.driver-bnav-btn').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.page === page);
   });
   document.getElementById('sidebar').classList.remove('open');
@@ -1433,6 +1445,12 @@ function setSidebarSide(side) {
   localStorage.setItem('sc_sidebar_side', side);
   const navCompany = document.getElementById('nav-company');
   if (navCompany) navCompany.classList.toggle('hidden', state.user.role !== 'Admin');
+  const isDriver = state.user.role === 'Delivery';
+  document.body.classList.toggle('driver-mobile-mode', isDriver);
+  const navDash = document.querySelector('.nav-item[data-page="dashboard"]');
+  if (navDash) navDash.classList.toggle('hidden', isDriver);
+  const bnav = document.getElementById('driver-bottom-nav');
+  if (bnav) bnav.classList.toggle('hidden', !isDriver);
   applySidebarLayout();
   renderCurrentPage();
   showToast('Menu docked to ' + (side === 'right' ? 'Right' : 'Left'), 'success');

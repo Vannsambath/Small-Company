@@ -691,3 +691,36 @@ tr:hover td { background: #fafbfd; }
   .toast-container { left: 12px; right: 12px; top: 10px; }
   .toast { max-width: none; }
 }
+
+.driver-bottom-nav { display: none; }
+
+@media (max-width: 768px) {
+  body.driver-mobile-mode .driver-bottom-nav:not(.hidden) {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    position: fixed;
+    left: 0; right: 0; bottom: 0;
+    height: 62px;
+    background: #ffffff;
+    border-top: 1px solid var(--border);
+    box-shadow: 0 -4px 16px rgba(15, 23, 42, 0.08);
+    z-index: 95;
+  }
+  body.driver-mobile-mode .page-container { padding-bottom: 78px; }
+  body.driver-mobile-mode.mobile-chat-fullscreen .driver-bottom-nav { display: none !important; }
+  .driver-bnav-btn {
+    border: none;
+    background: transparent;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--text-muted);
+    cursor: pointer;
+  }
+  .driver-bnav-btn span:first-child { font-size: 19px; line-height: 1; }
+  .driver-bnav-btn.active { color: var(--primary); font-weight: 700; }
+}
