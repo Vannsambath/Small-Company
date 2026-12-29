@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.95.0';
-const APP_UPDATED_AT = '2026-12-29 14:04';
+const APP_VERSION = 'v1.96.0';
+const APP_UPDATED_AT = '2026-12-29 14:13';
 
 const IMAGE_UPLOAD_MAX_DIM = 1200;
 const IMAGE_UPLOAD_QUALITY = 0.82;
@@ -3604,10 +3604,46 @@ function getVisibleWorkTasks() {
   const meRole = String(state.user?.role || '').trim().toLowerCase();
   const meDept = String(state.user?.department || '').trim().toLowerCase();
   const isAdmin = state.user?.role === 'Admin';
-  return state.tasks.filter(t => {
-    if (isApprovalLinkedTask(t)) return false;
+
+  const baseTasks = state.tasks.filter(t => !isApprovalLinkedTask(t));
+  const virtualOrderTasks = [];
+  (state.saleOrders || []).forEach(o => {
+    if (!o || o.stage === 'Completed') return;
+    const pos = ORDER_STAGE_POSITIONS[o.stage];
+    if (!pos) return;
+    const hasExisting = baseTasks.some(t =>
+      t.status !== 'Completed' &&
+      String(t.description || '').includes(`[OrderId:${o.id}]`) &&
+      String(t.description || '').includes(`[OrderStage:${o.stage}]`)
+    );
+    if (hasExisting) return;
+    let assignee = null;
+    if ((o.stage === 'DeliveryStart' || o.stage === 'POD') && o.driverId) {
+      assignee = state.users.find(u => u.id === o.driverId);
+    }
+    if (!assignee) {
+      assignee = state.users.find(u => u.role === pos.role) || state.users.find(u => u.department === pos.department);
+    }
+    virtualOrderTasks.push({
+      id: `vord_${o.id}_${o.stage}`,
+      title: `[Order ${o.orderNo}] ${pos.label} — ${o.customerName}`,
+      description: `[OrderId:${o.id}][OrderStage:${o.stage}] ${o.customerPhone || ''} • ${o.customerAddress || ''} • Total ${formatMoney(o.totalAmount)}`,
+      assigneeId: assignee ? assignee.id : '',
+      assigneeName: assignee ? assignee.name : pos.role,
+      department: pos.department,
+      priority: 'High',
+      dueDate: '',
+      status: 'Pending',
+      createdBy: o.createdBy || 'System',
+      _isVirtualOrderTask: true
+    });
+  });
+
+  const combined = [...virtualOrderTasks, ...baseTasks];
+  return combined.filter(t => {
     if (isAdmin) return true;
-    if (t.assigneeId === meId || String(t.createdBy || '').trim().toLowerCase() === meName) return true;
+    if (t.assigneeId && t.assigneeId === meId) return true;
+    if (String(t.createdBy || '').trim().toLowerCase() === meName) return true;
     const stgMatch = String(t.description || '').match(/\[OrderStage:([^\]]+)\]/);
     if (stgMatch) {
       const pos = ORDER_STAGE_POSITIONS[stgMatch[1]];
@@ -3646,7 +3682,7 @@ function renderWork() {
               return `
               <tr>
                 <td>
-                  <strong>${escapeHtml(t.title)}</strong>
+                  ${ord ? `<strong style="cursor:pointer;color:var(--primary);" onclick="openSaleOrderDetailModal('${ord.id}')">${escapeHtml(t.title)}</strong>` : `<strong>${escapeHtml(t.title)}</strong>`}
                   <div class="muted">${escapeHtml(cleanDesc)}</div>
                 </td>
                 <td>${escapeHtml(t.assigneeName)}</td>
