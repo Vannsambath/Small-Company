@@ -5,8 +5,13 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.97.0';
-const APP_UPDATED_AT = '2026-12-29 14:16';
+const APP_VERSION = 'v1.103.0';
+const APP_UPDATED_AT = '2026-12-29 14:36';
+
+function canStartSaleOrder() {
+  const r = String(state.user?.role || '').trim().toLowerCase();
+  return r === 'sales' || r === 'sale' || r === 'accountant';
+}
 
 const IMAGE_UPLOAD_MAX_DIM = 1200;
 const IMAGE_UPLOAD_QUALITY = 0.82;
@@ -71,9 +76,10 @@ const ORDER_STAGES = [
   { key: 'SaleStart', label: '1. Sale Start' },
   { key: 'AccountCheck', label: '2. Account Check' },
   { key: 'WarehouseCheck', label: '3. Warehouse Stock' },
-  { key: 'LogisticsRoute', label: '4. Logistics Route' },
-  { key: 'DeliveryStart', label: '5. Delivery Start' },
-  { key: 'POD', label: '6. POD' },
+  { key: 'StockControllerCheck', label: '4. Stock Controller' },
+  { key: 'LogisticsRoute', label: '5. Logistics Route' },
+  { key: 'DeliveryStart', label: '6. Delivery Start' },
+  { key: 'POD', label: '7. POD' },
   { key: 'Completed', label: 'Delivered' }
 ];
 
@@ -918,7 +924,8 @@ async function enterApp() {
   applySidebarLayout();
   startSessionHeartbeat();
   loadLocalCache();
-  navigate(state.currentPage || 'dashboard');
+  const defaultPage = state.user.role === 'Delivery' ? 'delivery' : (state.currentPage || 'dashboard');
+  navigate(defaultPage);
   await syncFromBackend(false);
   checkRequiredPermissions();
 }
@@ -937,6 +944,7 @@ function savePermissionFlag(key, val) {
 
 async function getPermissionState(name) {
   const key = name === 'microphone' ? 'mic' : 'geo';
+  const saved = getSavedPermissions();
   if (state.permGranted && state.permGranted[key]) return 'granted';
   try {
     if (navigator.permissions && navigator.permissions.query) {
@@ -945,10 +953,25 @@ async function getPermissionState(name) {
         savePermissionFlag(key, true);
         state.permGranted = state.permGranted || { mic: false, geo: false };
         state.permGranted[key] = true;
+        return 'granted';
       }
-      return res.state; // 'granted' | 'prompt' | 'denied'
+      if (res.state === 'denied') {
+        savePermissionFlag(key, false);
+        return 'denied';
+      }
+      if (saved[key]) {
+        state.permGranted = state.permGranted || { mic: false, geo: false };
+        state.permGranted[key] = true;
+        return 'granted';
+      }
+      return res.state;
     }
   } catch (e) {}
+  if (saved[key]) {
+    state.permGranted = state.permGranted || { mic: false, geo: false };
+    state.permGranted[key] = true;
+    return 'granted';
+  }
   return 'prompt';
 }
 
@@ -1368,13 +1391,13 @@ function navigate(page) {
     'settings': 'Settings'
   };
   const primaryActions = {
-    'dashboard': '+ New Sale Order',
+    'dashboard': canStartSaleOrder() ? '+ New Sale Order' : '',
     'chat': '+ New Chat / Group',
     'work': '+ New Task',
     'approvals': '+ New Approval',
     'attendance': '+ Request Leave',
     'customers': '+ Add Customer',
-    'sale-orders': '+ Start Sale Order',
+    'sale-orders': canStartSaleOrder() ? '+ Start Sale Order' : '',
     'products': '+ Add Product',
     'stock': '+ Stock Adjustment',
     'delivery': '↻ Refresh Routes',
@@ -3682,7 +3705,7 @@ function renderWork() {
               return `
               <tr>
                 <td>
-                  ${ord ? `<strong style="cursor:pointer;color:var(--primary);" onclick="openSaleOrderDetailModal('${ord.id}')">${escapeHtml(t.title)}</strong>` : `<strong>${escapeHtml(t.title)}</strong>`}
+                  ${ord ? `<strong style="cursor:pointer;color:var(--primary);" onclick="openSaleOrderDetailModal('${ord.id}', true)">${escapeHtml(t.title)}</strong>` : `<strong>${escapeHtml(t.title)}</strong>`}
                   <div class="muted">${escapeHtml(cleanDesc)}</div>
                 </td>
                 <td>${escapeHtml(t.assigneeName)}</td>
@@ -6360,6 +6383,7 @@ function renderStockController() {
   const ccStore = getCycleCountStore();
   const activeRound = ccStore.activeRound;
 
+  const pendingStockConfirms = (state.saleOrders || []).filter(o => o.stage === 'StockControllerCheck');
   let contentHtml = '';
   if (activeTab === 'levels') {
     contentHtml = `
@@ -6517,6 +6541,18 @@ function renderStockController() {
         </div>
       </div>
     `;
+  } else if (activeTab === 'confirmations') {
+    contentHtml = `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-title">Stock Controller Confirmations (${pendingStockConfirms.length})</div>
+            <div class="muted">Verify deducted warehouse stock from Sale Orders and confirm to continue to Logistics</div>
+          </div>
+        </div>
+        ${pendingStockConfirms.length === 0 ? '<p class="muted">No orders waiting for Stock Controller confirmation.</p>' : pendingStockirmsHtml(pendingStockConfirms)}
+      </div>
+    `;
   }
 
   return `
@@ -6531,6 +6567,9 @@ function renderStockController() {
       <div class="card settings-menu">
         <button type="button" class="settings-menu-btn ${activeTab === 'levels' ? 'active' : ''}" onclick="setStockTab('levels')">
           <span>📦</span><span>Inventory Levels</span>
+        </button>
+        <button type="button" class="settings-menu-btn ${activeTab === 'confirmations' ? 'active' : ''}" onclick="setStockTab('confirmations')">
+          <span>✅</span><span>Stock Confirm (${pendingStockConfirms.length})</span>
         </button>
         <button type="button" class="settings-menu-btn ${activeTab === 'ledger' ? 'active' : ''}" onclick="setStockTab('ledger')">
           <span>📒</span><span>Movement Ledger</span>
@@ -6719,6 +6758,47 @@ function viewCycleCountHistory(roundId) {
   `, true);
 }
 
+function pendingStockirmsHtml(list) {
+  return list.map(o => {
+    let items = [];
+    try { items = JSON.parse(o.itemsJson || '[]'); } catch (e) {}
+    return `
+      <div style="border:1px solid var(--border);border-radius:10px;padding:12px;margin-bottom:10px;background:#fff;">
+        <div class="flex-between" style="flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+          <div>
+            <strong style="font-size:15px;">${escapeHtml(o.orderNo)} — ${escapeHtml(o.customerName)}</strong>
+            <div class="muted" style="font-size:12px;">🕒 ${formatTime(o.createdAt)} • 📞 ${escapeHtml(o.customerPhone)} • 📍 ${escapeHtml(o.customerAddress)}</div>
+          </div>
+          <button type="button" class="btn btn-success btn-sm" onclick="confirmStockControllerOrder('${o.id}')">✅ Confirm &amp; Send to Logistics</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Product</th><th>Warehouse / Location</th><th>Deducted Qty</th><th>Remaining Stock</th></tr></thead>
+            <tbody>
+              ${items.map(it => {
+                const p = state.products.find(x => x.id === it.productId);
+                return `
+                  <tr>
+                    <td><strong>${escapeHtml(it.sku ? `[${it.sku}] ` : '')}${escapeHtml(it.name)}</strong></td>
+                    <td class="muted">${p && (p.warehouse || p.location) ? `${escapeHtml(p.warehouse || '-')} • ${escapeHtml(p.location || '-')}` : '-'}</td>
+                    <td><span class="badge badge-red">-${it.qty}</span></td>
+                    <td><strong>${p ? p.stock + ' ' + escapeHtml(p.unit || '') : '-'}</strong></td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+async function confirmStockControllerOrder(orderId) {
+  await advanceOrderSimple(orderId, 'StockControllerCheck', 'LogisticsRoute', 'Stock Controller verified deducted stock & sent to Logistics');
+  renderCurrentPage();
+}
+
 function openStockMovementModal(productId = '') {
   openModal('Record Stock Movement', `
     <form onsubmit="submitStockMovement(event)">
@@ -6771,7 +6851,7 @@ async function submitStockMovement(e) {
 // ==========================================
 
 function renderSaleOrders() {
-  const stageTabs = ['All', 'AccountCheck', 'WarehouseCheck', 'LogisticsRoute', 'DeliveryStart', 'POD', 'Completed'];
+  const stageTabs = ['All', 'AccountCheck', 'WarehouseCheck', 'StockControllerCheck', 'LogisticsRoute', 'DeliveryStart', 'POD', 'Completed'];
   const orders = state.saleOrders.filter(o => state.orderFilter === 'All' || o.stage === state.orderFilter);
 
   return `
@@ -6814,12 +6894,77 @@ function renderSaleOrders() {
   `;
 }
 
-function openSaleOrderDetailModal(orderId) {
+function getAccountOrderCheckState(orderId) {
+  const cid = state.user ? (state.user.companyId || 'default') : 'default';
+  try {
+    const raw = localStorage.getItem('sc_acc_checks_' + cid);
+    const all = raw ? JSON.parse(raw) : {};
+    return all[orderId] || { items: {}, total: false, promo: false, promoNote: '' };
+  } catch (e) {
+    return { items: {}, total: false, promo: false, promoNote: '' };
+  }
+}
+
+function saveAccountOrderCheckState(orderId, data) {
+  const cid = state.user ? (state.user.companyId || 'default') : 'default';
+  try {
+    const raw = localStorage.getItem('sc_acc_checks_' + cid);
+    const all = raw ? JSON.parse(raw) : {};
+    all[orderId] = data;
+    localStorage.setItem('sc_acc_checks_' + cid, JSON.stringify(all));
+  } catch (e) {}
+}
+
+function toggleAccountOrderCheck(orderId, key) {
+  const st = getAccountOrderCheckState(orderId);
+  if (key.startsWith('item_')) {
+    const idx = key.slice(5);
+    st.items = st.items || {};
+    st.items[idx] = !st.items[idx];
+  } else {
+    st[key] = !st[key];
+  }
+  saveAccountOrderCheckState(orderId, st);
+  openSaleOrderDetailModal(orderId, true);
+}
+
+function updateAccountOrderPromoNote(orderId, val) {
+  const st = getAccountOrderCheckState(orderId);
+  st.promoNote = val;
+  saveAccountOrderCheckState(orderId, st);
+}
+
+async function approveAccountCheckWithChecks(orderId) {
+  const o = state.saleOrders.find(x => x.id === orderId);
+  if (!o) return;
+  let items = [];
+  try { items = JSON.parse(o.itemsJson || '[]'); } catch (e) {}
+  const st = getAccountOrderCheckState(orderId);
+  const allItemsChecked = items.every((_, idx) => Boolean(st.items && st.items[String(idx)]));
+  if (!allItemsChecked || !st.total || !st.promo) {
+    return showToast('Please click Checked on all items, Total Price, and Promotion first.', 'error');
+  }
+  const promoText = st.promoNote ? ` | Promo: ${st.promoNote}` : '';
+  await advanceOrderSimple(orderId, 'AccountCheck', 'WarehouseCheck', `Accountant checked all items, total price & promotion${promoText}`);
+  closeModal();
+}
+
+function openSaleOrderDetailModal(orderId, fromWork = false) {
   const o = state.saleOrders.find(x => x.id === orderId);
   if (!o) return;
   let items = [];
   try { items = JSON.parse(o.itemsJson || '[]'); } catch (e) {}
   const currentIdx = ORDER_STAGES.findIndex(s => s.key === o.stage);
+  const userRole = String(state.user?.role || '').trim().toLowerCase();
+  const isAccountantView = fromWork && o.stage === 'AccountCheck' && (userRole === 'accountant' || userRole === 'admin');
+  const chk = getAccountOrderCheckState(orderId);
+
+  const checkBtnHtml = (checked, key) => `
+    <button type="button" class="btn btn-sm ${checked ? 'btn-success' : 'btn-secondary'}" onclick="toggleAccountOrderCheck('${o.id}', '${key}')">
+      ${checked ? '✅ Checked' : '☐ Check'}
+    </button>
+  `;
+
   openModal(`${o.orderNo} — ${o.customerName}`, `
     <div style="display:flex;flex-direction:column;gap:14px;">
       <div class="flex-between" style="flex-wrap:wrap;gap:10px;padding:12px;border-radius:10px;background:var(--surface-alt);border:1px solid var(--border);">
@@ -6844,23 +6989,52 @@ function openSaleOrderDetailModal(orderId) {
 
       <div style="border:1px solid var(--border);border-radius:10px;overflow:hidden;">
         <table style="width:100%;">
-          <thead><tr><th>Item</th><th>Qty</th><th>Price</th><th>Subtotal</th></tr></thead>
+          <thead>
+            <tr>
+              <th>Item</th><th>Qty</th><th>Price</th><th>Subtotal</th>
+              ${isAccountantView ? '<th style="text-align:right;">Checked</th>' : ''}
+            </tr>
+          </thead>
           <tbody>
-            ${items.map(i => `
+            ${items.map((i, idx) => `
               <tr>
                 <td><strong>${escapeHtml(i.sku ? `[${i.sku}] ` : '')}${escapeHtml(i.name)}</strong></td>
                 <td>${i.qty}</td>
                 <td>${formatMoney(i.price)}</td>
                 <td><strong>${formatMoney(i.qty * i.price)}</strong></td>
+                ${isAccountantView ? `<td style="text-align:right;">${checkBtnHtml(Boolean(chk.items && chk.items[String(idx)]), 'item_' + idx)}</td>` : ''}
               </tr>
             `).join('')}
           </tbody>
         </table>
       </div>
 
+      ${isAccountantView ? `
+        <div style="display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:10px;border:1px solid var(--border);background:#f8fafc;">
+          <div class="flex-between" style="gap:10px;">
+            <div>
+              <strong style="font-size:13.5px;color:#0f172a;">Total Price Verification</strong>
+              <div style="font-size:15px;font-weight:800;color:var(--primary);">${formatMoney(o.totalAmount)}</div>
+            </div>
+            ${checkBtnHtml(Boolean(chk.total), 'total')}
+          </div>
+          <div class="flex-between" style="gap:10px;padding-top:8px;border-top:1px solid var(--border);flex-wrap:wrap;">
+            <div style="flex:1;min-width:180px;">
+              <strong style="font-size:13.5px;color:#0f172a;display:block;margin-bottom:4px;">Promotion / Discount Check</strong>
+              <input type="text" value="${escapeHtml(chk.promoNote || '')}" oninput="updateAccountOrderPromoNote('${o.id}', this.value)" placeholder="Promo / discount note (optional)..." style="width:100%;padding:6px 10px;border:1px solid var(--border);border-radius:8px;font-size:12.5px;" />
+            </div>
+            ${checkBtnHtml(Boolean(chk.promo), 'promo')}
+          </div>
+        </div>
+      ` : ''}
+
       <div class="flex-between" style="flex-wrap:wrap;gap:8px;">
         <button class="btn btn-ghost btn-sm" onclick="viewOrderHistory('${o.id}')">View Stage Log</button>
-        <span class="muted" style="font-size:12px;">Approve/process via <strong>Work &amp; Tasks</strong></span>
+        ${isAccountantView
+          ? `<button type="button" class="btn btn-primary btn-sm" onclick="approveAccountCheckWithChecks('${o.id}')">✓ Account Approve → Warehouse</button>`
+          : fromWork
+            ? `<div>${renderOrderStageAction(o)}</div>`
+            : `<span class="muted" style="font-size:12px;">Approve/process via <strong>Work &amp; Tasks</strong></span>`}
       </div>
     </div>
   `, true);
@@ -6874,6 +7048,8 @@ function renderOrderStageAction(o) {
       return `<button class="btn btn-primary btn-sm" onclick="advanceOrderSimple('${o.id}','AccountCheck','WarehouseCheck','Accountant verified product & payment')">✓ Account Approve → Warehouse</button>`;
     case 'WarehouseCheck':
       return `<button class="btn btn-primary btn-sm" onclick="openWarehouseCheckModal('${o.id}')">📦 Warehouse Check Stock</button>`;
+    case 'StockControllerCheck':
+      return `<span class="badge badge-yellow">⏳ Pending Stock Controller</span>`;
     case 'LogisticsRoute':
       return `<button class="btn btn-primary btn-sm" onclick="openLogisticsModal('${o.id}')">🗺 Assign Route &amp; Driver</button>`;
     case 'DeliveryStart':
@@ -7277,6 +7453,9 @@ function filterOrderCustomers(query) {
 }
 
 function openNewOrderModal() {
+  if (!canStartSaleOrder()) {
+    return showToast('Only Sales and Accountant roles can start a sale order.', 'error');
+  }
   const firstProd = state.products[0];
   const customers = getCustomersList();
   openModal('Sale Start Order', `
@@ -7437,6 +7616,9 @@ async function completeOrderStageTasks(orderId, stageKey) {
 
 async function submitNewOrder(e) {
   e.preventDefault();
+  if (!canStartSaleOrder()) {
+    return showToast('Only Sales and Accountant roles can start a sale order.', 'error');
+  }
   if (!window._draftOrderItems || window._draftOrderItems.length === 0) {
     return showToast('Please click "+ Add" to add at least one product.', 'error');
   }
@@ -7480,43 +7662,99 @@ function openWarehouseCheckModal(orderId) {
     const p = state.products.find(x => x.id === it.productId);
     const avail = p ? Number(p.stock) : 0;
     const ok = avail >= Number(it.qty);
-    return `<tr><td>${escapeHtml(it.name)}</td><td>${it.qty}</td><td>${avail}</td><td><span class="badge ${ok ? 'badge-green' : 'badge-red'}">${ok ? 'In Stock' : 'Low'}</span></td></tr>`;
+    const loc = p && (p.warehouse || p.location) ? `${escapeHtml(p.warehouse || '')}${p.location ? ' • ' + escapeHtml(p.location) : ''}` : '-';
+    return `<tr><td>${escapeHtml(it.sku ? `[${it.sku}] ` : '')}${escapeHtml(it.name)}</td><td class="muted">${loc}</td><td>${it.qty}</td><td>${avail}</td><td><span class="badge ${ok ? 'badge-green' : 'badge-red'}">${ok ? 'In Stock' : 'Low'}</span></td></tr>`;
   }).join('');
 
   openModal('Warehouse Stock Check — ' + o.orderNo, `
-    <table><thead><tr><th>Product</th><th>Ordered</th><th>Available</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table>
-    <p class="muted mt-2">Confirming will deduct ordered quantities from Stock Controller and forward to Logistics.</p>
-    <button class="btn btn-primary btn-full mt-2" onclick="confirmWarehouseCheck('${o.id}')">Confirm Stock &amp; Send to Logistics</button>
+    <table><thead><tr><th>Product</th><th>Warehouse / Loc</th><th>Ordered</th><th>Available</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table>
+    <p class="muted mt-2">Confirming will deduct ordered quantities from warehouse stock and send information to Stock Controller for final confirmation.</p>
+    <button class="btn btn-primary btn-full mt-2" onclick="confirmWarehouseCheck('${o.id}')">Confirm Deduct Stock → Stock Controller</button>
   `);
 }
 
 async function confirmWarehouseCheck(orderId) {
   const res = await apiRequest('advanceSaleOrder', {
-    orderId, completedStage: 'WarehouseCheck', nextStage: 'LogisticsRoute',
-    deductStock: true, note: 'Warehouse verified & deducted stock', actorName: state.user.name
+    orderId, completedStage: 'WarehouseCheck', nextStage: 'StockControllerCheck',
+    deductStock: true, note: 'Warehouse deducted stock & sent to Stock Controller', actorName: state.user.name
   });
   if (res.ok) {
     await completeOrderStageTasks(orderId, 'WarehouseCheck');
-    const ord = state.saleOrders.find(x => x.id === orderId) || res.order;
-    if (ord) await createSaleOrderStageTask(ord, 'LogisticsRoute');
     closeModal();
     await syncFromBackend(false);
-    showToast('Stock deducted & sent to Logistics', 'success');
+    showToast('Stock deducted & sent to Stock Controller for confirmation!', 'success');
   }
 }
 
+function getLogisticsVehicles() {
+  const cid = state.user ? (state.user.companyId || 'default') : 'default';
+  try {
+    const raw = localStorage.getItem('sc_vehicles_' + cid);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch (e) {}
+  return ['Truck 01 (2T)', 'Van 01 (1T)', 'Van 02 (1T)', 'Motorbike 01'];
+}
+
+function addLogisticsVehicle(orderId) {
+  const v = (prompt('Add Vehicle (e.g. Truck 02 - 2C-1234):', '') || '').trim();
+  if (!v) return;
+  const list = getLogisticsVehicles();
+  if (!list.includes(v)) list.push(v);
+  const cid = state.user ? (state.user.companyId || 'default') : 'default';
+  try { localStorage.setItem('sc_vehicles_' + cid, JSON.stringify(list)); } catch (e) {}
+  openLogisticsModal(orderId);
+}
+
 function openLogisticsModal(orderId) {
-  const drivers = state.users;
-  openModal('Logistics Route & Driver Assignment', `
+  const o = state.saleOrders.find(x => x.id === orderId);
+  let items = [];
+  try { items = o ? JSON.parse(o.itemsJson || '[]') : []; } catch (e) {}
+  const vehicles = getLogisticsVehicles();
+  const activeDeliveries = (state.saleOrders || []).filter(x => x.stage === 'DeliveryStart' || x.stage === 'POD');
+  const drivers = [...state.users].sort((a, b) => {
+    const aDrv = (a.role === 'Delivery' || a.department === 'Delivery') ? 0 : 1;
+    const bDrv = (b.role === 'Delivery' || b.department === 'Delivery') ? 0 : 1;
+    return aDrv - bDrv;
+  });
+
+  openModal('Logistics — Check Vehicle, Load & Assign Driver (' + (o ? o.orderNo : '') + ')', `
     <form onsubmit="submitLogisticsRoute(event, '${orderId}')">
-      <div class="form-group"><label>Route / Zone &amp; Vehicle</label><input type="text" id="log-route" placeholder="Route B — Toul Kork (Truck 01)" required /></div>
+      <div style="margin-bottom:12px;border:1px solid var(--border);border-radius:10px;padding:10px;background:var(--surface-alt);">
+        <div style="font-size:12px;font-weight:700;color:#0f172a;margin-bottom:6px;">📦 Load Summary (${items.length} item${items.length !== 1 ? 's' : ''})</div>
+        ${items.map(it => {
+          const p = state.products.find(x => x.id === it.productId);
+          return `<div style="font-size:12.5px;color:#0f172a;">• <strong>${escapeHtml(it.name)}</strong> × <strong>${it.qty}</strong> ${p && p.cartonSize ? `<span class="muted">(${escapeHtml(p.cartonSize)})</span>` : ''}</div>`;
+        }).join('')}
+      </div>
       <div class="form-group">
-        <label>Assign Delivery Driver</label>
-        <select id="log-driver">
-          ${drivers.map(u => `<option value="${u.id}">${escapeHtml(u.name)} (${escapeHtml(u.role)})</option>`).join('')}
+        <div class="flex-between" style="margin-bottom:4px;">
+          <label style="margin:0;">Select Vehicle (Current Load)</label>
+          <button type="button" class="link-btn" onclick="addLogisticsVehicle('${orderId}')">+ Add Vehicle</button>
+        </div>
+        <select id="log-vehicle" required>
+          ${vehicles.map(v => {
+            const loadCount = activeDeliveries.filter(d => String(d.routeInfo || '').includes(v)).length;
+            return `<option value="${escapeHtml(v)}">${escapeHtml(v)} — ${loadCount} active load${loadCount !== 1 ? 's' : ''}</option>`;
+          }).join('')}
         </select>
       </div>
-      <button type="submit" class="btn btn-primary btn-full">Dispatch to Delivery Team</button>
+      <div class="form-group">
+        <label>Route / Delivery Zone</label>
+        <input type="text" id="log-route" value="${o && o.customerAddress ? escapeHtml(o.customerAddress) : ''}" placeholder="e.g. Route B — Toul Kork" required />
+      </div>
+      <div class="form-group">
+        <label>Assign Driver Person</label>
+        <select id="log-driver" required>
+          ${drivers.map(u => {
+            const drvCount = activeDeliveries.filter(d => d.driverId === u.id).length;
+            return `<option value="${u.id}">${escapeHtml(u.name)} (${escapeHtml(u.role)}) — ${drvCount} active</option>`;
+          }).join('')}
+        </select>
+      </div>
+      <button type="submit" class="btn btn-primary btn-full">🚚 Assign Vehicle &amp; Driver → Delivery</button>
     </form>
   `);
 }
@@ -7525,11 +7763,13 @@ async function submitLogisticsRoute(e, orderId) {
   e.preventDefault();
   const did = document.getElementById('log-driver').value;
   const driver = state.users.find(u => u.id === did);
-  const routeInfo = document.getElementById('log-route').value;
+  const vehicle = document.getElementById('log-vehicle')?.value || '';
+  const routeText = document.getElementById('log-route').value.trim();
+  const routeInfo = vehicle ? `${routeText} (${vehicle})` : routeText;
   const res = await apiRequest('advanceSaleOrder', {
     orderId, completedStage: 'LogisticsRoute', nextStage: 'DeliveryStart',
     routeInfo, driverId: did, driverName: driver ? driver.name : 'Driver',
-    note: 'Assigned ' + routeInfo, actorName: state.user.name
+    note: `Assigned ${routeInfo} to ${driver ? driver.name : 'Driver'}`, actorName: state.user.name
   });
   if (res.ok) {
     await completeOrderStageTasks(orderId, 'LogisticsRoute');
@@ -7559,36 +7799,266 @@ function viewOrderHistory(orderId) {
 // 9. DELIVERY & POD (WITH SIGNATURE PAD)
 // ==========================================
 
+function getDriverOrderExtras() {
+  const cid = state.user ? (state.user.companyId || 'default') : 'default';
+  try {
+    return JSON.parse(localStorage.getItem('sc_driver_extras_' + cid) || '{}') || {};
+  } catch (e) { return {}; }
+}
+
+function saveDriverOrderExtra(orderId, patch) {
+  const cid = state.user ? (state.user.companyId || 'default') : 'default';
+  const all = getDriverOrderExtras();
+  all[orderId] = Object.assign({}, all[orderId] || {}, patch);
+  try { localStorage.setItem('sc_driver_extras_' + cid, JSON.stringify(all)); } catch (e) {}
+}
+
+function setDriverDeliveryFilter(f) {
+  state.deliveryFilter = f;
+  renderCurrentPage();
+}
+
 function renderDelivery() {
+  const today = getLocalDateStr();
+  const myAtt = state.attendance.filter(r => String(r.userId) === String(state.user.id));
+  const todayRec = [...myAtt].reverse().find(r => normalizeAttDate(r.date) === today || (r.checkInTime && getLocalDateStr(r.checkInTime) === today));
+  const isCheckedIn = Boolean(todayRec && todayRec.checkInTime && !todayRec.checkOutTime);
+
+  const isDriver = state.user?.role === 'Delivery';
+  const filter = state.deliveryFilter || 'Active';
+  const extras = getDriverOrderExtras();
+
+  const orders = (state.saleOrders || []).filter(o => {
+    const isDispatched = ['DeliveryStart', 'POD', 'Completed'].includes(o.stage);
+    if (!isDispatched) return false;
+    if (isDriver) {
+      const myId = String(state.user.id || '');
+      const myName = String(state.user.name || '').trim().toLowerCase();
+      if (o.driverId && String(o.driverId) !== myId && String(o.driverName || '').trim().toLowerCase() !== myName) return false;
+    }
+    if (filter === 'Active') return o.stage === 'DeliveryStart' || o.stage === 'POD';
+    if (filter === 'Delivered') return o.stage === 'Completed';
+    return true;
+  });
+
   return `
-    <div class="card">
-      <div class="card-header"><div class="card-title">Assigned Deliveries &amp; Proof of Delivery (POD)</div></div>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>Order</th><th>Customer &amp; Address</th><th>Route</th><th>Driver</th><th>Status</th><th>Action</th></tr></thead>
-          <tbody>
-            ${state.deliveries.length === 0 ? '<tr><td colspan="6" class="muted">No deliveries dispatched yet.</td></tr>' : state.deliveries.map(d => `
-              <tr>
-                <td><strong>${escapeHtml(d.orderNo)}</strong></td>
-                <td>
-                  <strong>${escapeHtml(d.customerName)}</strong> (${escapeHtml(d.customerPhone)})
-                  <div class="muted">${escapeHtml(d.customerAddress)}</div>
-                </td>
-                <td>${escapeHtml(d.routeInfo)}</td>
-                <td>${escapeHtml(d.driverName)}</td>
-                <td><span class="badge ${d.status === 'Delivered' ? 'badge-green' : d.status === 'In Transit' ? 'badge-blue' : 'badge-yellow'}">${escapeHtml(d.status)}</span></td>
-                <td>
-                  ${d.status === 'Assigned' ? `<button class="btn btn-primary btn-sm" onclick="advanceOrderSimple('${d.orderId}','DeliveryStart','POD','Delivery started')">Start Delivery</button>` : ''}
-                  ${d.status === 'In Transit' ? `<button class="btn btn-success btn-sm" onclick="openPodModal('${d.orderId}')">Submit POD</button>` : ''}
-                  ${d.status === 'Delivered' ? `<span class="muted">Signed by ${escapeHtml(d.podRecipient || 'Customer')}</span>` : ''}
-                </td>
-              </tr>
-            `).join('')}
-          </tbody>
-        </table>
+    <div style="max-width:560px;margin:0 auto;display:flex;flex-direction:column;gap:12px;">
+      <div class="card" style="background:linear-gradient(135deg,#eff6ff,#f8fafc);border:1px solid #bfdbfe;margin-bottom:0;">
+        <div class="flex-between" style="gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+          <div class="flex" style="gap:10px;align-items:center;">
+            ${renderAvatar(state.user, 42, 16)}
+            <div>
+              <strong style="font-size:15px;color:#0f172a;">🚚 ${escapeHtml(state.user.name)}</strong>
+              <div class="muted" style="font-size:12px;">${escapeHtml(today)} • In: <strong>${todayRec && todayRec.checkInTime ? formatTime(todayRec.checkInTime) : 'Not Yet'}</strong> • Out: <strong>${todayRec && todayRec.checkOutTime ? formatTime(todayRec.checkOutTime) : 'Not Yet'}</strong></div>
+            </div>
+          </div>
+        </div>
+        <div class="flex" style="gap:8px;">
+          <button type="button" class="btn btn-success btn-sm" style="flex:1;padding:10px;border-radius:10px;${isCheckedIn ? 'opacity:0.55;cursor:not-allowed;' : ''}" ${isCheckedIn ? 'disabled' : ''} onclick="handleAttendanceCheck('IN')">
+            ${isCheckedIn ? '🔒 Checked In' : '✓ Check In'}
+          </button>
+          <button type="button" class="btn btn-primary btn-sm" style="flex:1;padding:10px;border-radius:10px;${!isCheckedIn ? 'opacity:0.55;cursor:not-allowed;' : ''}" ${!isCheckedIn ? 'disabled' : ''} onclick="handleAttendanceCheck('OUT')">
+            ⏹ Check Out
+          </button>
+        </div>
       </div>
+
+      <div class="pill-tabs" style="margin-bottom:0;">
+        ${['Active', 'Delivered', 'All'].map(f => `<button class="pill-tab ${filter === f ? 'active' : ''}" onclick="setDriverDeliveryFilter('${f}')">${f}</button>`).join('')}
+      </div>
+
+      ${orders.length === 0 ? '<div class="card"><p class="muted" style="text-align:center;margin:12px 0;">No delivery orders in this view.</p></div>' : orders.map(o => {
+        let items = [];
+        try { items = JSON.parse(o.itemsJson || '[]'); } catch (e) {}
+        const ex = extras[o.id] || {};
+        const paidTotal = Number(ex.paidAmount || 0);
+        const isPaid = paidTotal >= Number(o.totalAmount || 0) && paidTotal > 0;
+        const returnsList = Array.isArray(ex.returns) ? ex.returns : [];
+        return `
+          <div class="card" style="margin-bottom:0;border-radius:14px;padding:14px;">
+            <div class="flex-between" style="align-items:flex-start;gap:8px;margin-bottom:8px;">
+              <div>
+                <div class="flex" style="gap:6px;flex-wrap:wrap;align-items:center;">
+                  <strong style="font-size:16px;color:#0f172a;">${escapeHtml(o.orderNo)}</strong>
+                  <span class="badge ${o.stage === 'Completed' ? 'badge-green' : o.stage === 'POD' ? 'badge-purple' : 'badge-blue'}">${escapeHtml(o.stage)}</span>
+                  ${isPaid ? `<span class="badge badge-green">💵 Paid ${formatMoney(paidTotal)}</span>` : paidTotal > 0 ? `<span class="badge badge-yellow">💵 Partial ${formatMoney(paidTotal)}</span>` : ''}
+                  ${returnsList.length > 0 ? `<span class="badge badge-red">↩️ ${returnsList.length} Return</span>` : ''}
+                </div>
+                <div style="font-size:14px;font-weight:700;color:#0f172a;margin-top:4px;">${escapeHtml(o.customerName)}</div>
+              </div>
+              <strong style="font-size:18px;color:var(--primary);">${formatMoney(o.totalAmount)}</strong>
+            </div>
+
+            <div style="display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:#334155;margin-bottom:10px;background:var(--surface-alt);padding:9px 10px;border-radius:10px;border:1px solid var(--border);">
+              <div>📞 <a href="tel:${escapeHtml(o.customerPhone)}" style="color:var(--primary);font-weight:600;text-decoration:none;">${escapeHtml(o.customerPhone)}</a></div>
+              <div>📍 <a href="https://maps.google.com/?q=${encodeURIComponent(o.customerAddress || '')}" target="_blank" rel="noopener" style="color:#0f172a;text-decoration:none;">${escapeHtml(o.customerAddress)}</a></div>
+              ${o.routeInfo ? `<div>🚚 <strong>${escapeHtml(o.routeInfo)}</strong></div>` : ''}
+              <div class="muted">📦 ${items.map(i => `${escapeHtml(i.name)} × ${i.qty}`).join(', ')}</div>
+            </div>
+
+            <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;">
+              <button type="button" class="btn btn-secondary btn-sm" style="padding:8px 4px;font-size:12px;" onclick="openDriverInvoiceModal('${o.id}')">📄 Invoice</button>
+              <button type="button" class="btn btn-secondary btn-sm" style="padding:8px 4px;font-size:12px;" onclick="openDriverReturnModal('${o.id}')">↩️ Return</button>
+              <button type="button" class="btn btn-secondary btn-sm" style="padding:8px 4px;font-size:12px;" onclick="openDriverPayModal('${o.id}')">💵 Pay</button>
+              ${o.stage === 'DeliveryStart'
+                ? `<button type="button" class="btn btn-primary btn-sm" style="padding:8px 4px;font-size:12px;" onclick="advanceOrderSimple('${o.id}','DeliveryStart','POD','Driver started delivery')">🚚 Start</button>`
+                : o.stage === 'POD'
+                  ? `<button type="button" class="btn btn-success btn-sm" style="padding:8px 4px;font-size:12px;" onclick="openPodModal('${o.id}')">✍ POD</button>`
+                  : `<button type="button" class="btn btn-ghost btn-sm" style="padding:8px 4px;font-size:12px;color:#16a34a;" onclick="openDriverInvoiceModal('${o.id}')">✅ Done</button>`}
+            </div>
+          </div>
+        `;
+      }).join('')}
     </div>
   `;
+}
+
+function openDriverInvoiceModal(orderId) {
+  const o = state.saleOrders.find(x => x.id === orderId);
+  if (!o) return;
+  let items = [];
+  try { items = JSON.parse(o.itemsJson || '[]'); } catch (e) {}
+  const ex = getDriverOrderExtras()[o.id] || {};
+  const paidAmt = Number(ex.paidAmount || 0);
+  const balance = Math.max(0, Number(o.totalAmount || 0) - paidAmt);
+
+  openModal(`Order Invoice — ${o.orderNo}`, `
+    <div style="display:flex;flex-direction:column;gap:12px;">
+      <div style="padding:12px;border-radius:10px;background:var(--surface-alt);border:1px solid var(--border);">
+        <div class="flex-between">
+          <strong style="font-size:16px;">${escapeHtml(o.orderNo)}</strong>
+          <span class="muted" style="font-size:12px;">${formatTime(o.createdAt)}</span>
+        </div>
+        <div style="margin-top:6px;font-size:13px;">
+          <div><strong>Customer:</strong> ${escapeHtml(o.customerName)} (${escapeHtml(o.customerPhone)})</div>
+          <div><strong>Address:</strong> ${escapeHtml(o.customerAddress)}</div>
+          ${o.routeInfo ? `<div><strong>Vehicle / Route:</strong> ${escapeHtml(o.routeInfo)}</div>` : ''}
+        </div>
+      </div>
+
+      <table style="width:100%;">
+        <thead><tr><th>Item</th><th>Qty</th><th>Price</th><th style="text-align:right;">Total</th></tr></thead>
+        <tbody>
+          ${items.map(i => `
+            <tr>
+              <td><strong>${escapeHtml(i.sku ? `[${i.sku}] ` : '')}${escapeHtml(i.name)}</strong></td>
+              <td>${i.qty}</td>
+              <td>${formatMoney(i.price)}</td>
+              <td style="text-align:right;"><strong>${formatMoney(i.qty * i.price)}</strong></td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+
+      <div style="padding:10px 12px;border-radius:10px;background:#f8fafc;border:1px solid var(--border);font-size:13.5px;">
+        <div class="flex-between"><span>Order Total</span><strong>${formatMoney(o.totalAmount)}</strong></div>
+        <div class="flex-between" style="margin-top:4px;color:#16a34a;"><span>Paid ${ex.payMethod ? `(${escapeHtml(ex.payMethod)})` : ''}</span><strong>${formatMoney(paidAmt)}</strong></div>
+        <div class="flex-between" style="margin-top:4px;font-size:15px;border-top:1px solid var(--border);padding-top:6px;"><strong>Balance Due</strong><strong style="color:${balance > 0 ? '#dc2626' : '#16a34a'};">${formatMoney(balance)}</strong></div>
+      </div>
+
+      <div class="flex" style="gap:8px;justify-content:flex-end;">
+        <button type="button" class="btn btn-secondary" onclick="window.print()">🖨️ Print</button>
+        <button type="button" class="btn btn-primary" onclick="closeModal()">Close</button>
+      </div>
+    </div>
+  `);
+}
+
+function openDriverReturnModal(orderId) {
+  const o = state.saleOrders.find(x => x.id === orderId);
+  if (!o) return;
+  let items = [];
+  try { items = JSON.parse(o.itemsJson || '[]'); } catch (e) {}
+  openModal(`Return Item — ${o.orderNo}`, `
+    <form onsubmit="submitDriverReturn(event, '${o.id}')">
+      <div class="form-group">
+        <label>Select Returned Product</label>
+        <select id="drv-ret-prod" required>
+          ${items.map(i => `<option value="${escapeHtml(i.productId)}">${escapeHtml(i.name)} (Ordered: ${i.qty})</option>`).join('')}
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Return Quantity</label>
+        <input type="number" id="drv-ret-qty" min="1" value="1" required />
+      </div>
+      <div class="form-group">
+        <label>Return Reason</label>
+        <input type="text" id="drv-ret-reason" placeholder="e.g. Damaged, Wrong item, Customer rejected" required />
+      </div>
+      <button type="submit" class="btn btn-primary btn-full">↩️ Confirm Return to Stock</button>
+    </form>
+  `);
+}
+
+async function submitDriverReturn(e, orderId) {
+  e.preventDefault();
+  const o = state.saleOrders.find(x => x.id === orderId);
+  if (!o) return;
+  const pid = document.getElementById('drv-ret-prod').value;
+  const qty = Number(document.getElementById('drv-ret-qty').value || 1);
+  const reason = document.getElementById('drv-ret-reason').value.trim();
+  const res = await apiRequest('recordStockMovement', {
+    companyId: state.user.companyId,
+    productId: pid,
+    type: 'IN',
+    qty,
+    reason: `Driver Return (${o.orderNo}): ${reason}`,
+    actorName: state.user.name
+  });
+  if (res && res.ok) {
+    const idx = state.products.findIndex(p => p.id === res.product.id);
+    if (idx >= 0) state.products[idx] = res.product;
+    state.stockMovements.push(res.movement);
+  }
+  const all = getDriverOrderExtras();
+  const cur = all[orderId] || {};
+  const list = Array.isArray(cur.returns) ? cur.returns : [];
+  list.push({ productId: pid, qty, reason, at: new Date().toISOString(), by: state.user.name });
+  saveDriverOrderExtra(orderId, { returns: list });
+  closeModal();
+  renderCurrentPage();
+  showToast('Return recorded & stock updated!', 'success');
+}
+
+function openDriverPayModal(orderId) {
+  const o = state.saleOrders.find(x => x.id === orderId);
+  if (!o) return;
+  const ex = getDriverOrderExtras()[o.id] || {};
+  const remaining = Math.max(0, Number(o.totalAmount || 0) - Number(ex.paidAmount || 0));
+  openModal(`Collect Payment — ${o.orderNo}`, `
+    <form onsubmit="submitDriverPay(event, '${o.id}')">
+      <div class="form-group">
+        <label>Order Total: <strong>${formatMoney(o.totalAmount)}</strong> • Remaining: <strong>${formatMoney(remaining)}</strong></label>
+        <input type="number" step="0.01" min="0.01" id="drv-pay-amt" value="${remaining.toFixed(2)}" required />
+      </div>
+      <div class="form-group">
+        <label>Payment Method</label>
+        <select id="drv-pay-method">
+          <option>Cash</option>
+          <option>KHQR / ABA</option>
+          <option>Bank Transfer</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label>Reference / Note (optional)</label>
+        <input type="text" id="drv-pay-note" placeholder="Receipt # or note..." />
+      </div>
+      <button type="submit" class="btn btn-success btn-full">💵 Confirm Payment</button>
+    </form>
+  `);
+}
+
+function submitDriverPay(e, orderId) {
+  e.preventDefault();
+  const amt = Number(document.getElementById('drv-pay-amt').value || 0);
+  const method = document.getElementById('drv-pay-method').value;
+  const note = document.getElementById('drv-pay-note').value.trim();
+  const ex = getDriverOrderExtras()[orderId] || {};
+  const newPaid = Number(ex.paidAmount || 0) + amt;
+  saveDriverOrderExtra(orderId, { paidAmount: newPaid, payMethod: method, payNote: note, paidAt: new Date().toISOString() });
+  closeModal();
+  renderCurrentPage();
+  showToast(`Payment ${formatMoney(amt)} (${method}) recorded!`, 'success');
 }
 
 function openPodModal(orderId) {
