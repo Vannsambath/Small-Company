@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.104.0';
-const APP_UPDATED_AT = '2026-12-29 14:43';
+const APP_VERSION = 'v1.105.0';
+const APP_UPDATED_AT = '2026-12-29 14:54';
 
 function canStartSaleOrder() {
   const r = String(state.user?.role || '').trim().toLowerCase();
@@ -1398,6 +1398,7 @@ function navigate(page) {
     'products': 'Product Catalog',
     'stock': 'Stock Controller',
     'delivery': 'Delivery & POD',
+    'driver-pay': 'Pay & Invoices',
     'warehouses': 'Warehouse Location',
     'company': 'Company & Invites',
     'settings': 'Settings'
@@ -1413,6 +1414,7 @@ function navigate(page) {
     'products': '+ Add Product',
     'stock': '+ Stock Adjustment',
     'delivery': '↻ Refresh Routes',
+    'driver-pay': '',
     'warehouses': '',
     'company': '',
     'settings': ''
@@ -1535,6 +1537,7 @@ function renderCurrentPage() {
     case 'products': container.innerHTML = renderProducts(); break;
     case 'stock': container.innerHTML = renderStockController(); break;
     case 'delivery': container.innerHTML = renderDelivery(); break;
+    case 'driver-pay': container.innerHTML = renderDriverPaySummary(); break;
     case 'warehouses': container.innerHTML = renderWarehousesPage(); break;
     case 'company': container.innerHTML = renderCompany(); break;
     case 'settings': container.innerHTML = renderSettings(); break;
@@ -7870,6 +7873,7 @@ function renderDelivery() {
               <div class="muted" style="font-size:12px;">${escapeHtml(today)} • In: <strong>${todayRec && todayRec.checkInTime ? formatTime(todayRec.checkInTime) : 'Not Yet'}</strong> • Out: <strong>${todayRec && todayRec.checkOutTime ? formatTime(todayRec.checkOutTime) : 'Not Yet'}</strong></div>
             </div>
           </div>
+          <button type="button" class="btn btn-ghost btn-sm danger" onclick="handleLogout()">Logout</button>
         </div>
         <div class="flex" style="gap:8px;">
           <button type="button" class="btn btn-success btn-sm" style="flex:1;padding:10px;border-radius:10px;${isCheckedIn ? 'opacity:0.55;cursor:not-allowed;' : ''}" ${isCheckedIn ? 'disabled' : ''} onclick="handleAttendanceCheck('IN')">
@@ -7927,6 +7931,85 @@ function renderDelivery() {
           </div>
         `;
       }).join('')}
+    </div>
+  `;
+}
+
+function renderDriverPaySummary() {
+  const isDriver = state.user?.role === 'Delivery';
+  const extras = getDriverOrderExtras();
+  const orders = (state.saleOrders || []).filter(o => {
+    const isDispatched = ['DeliveryStart', 'POD', 'Completed'].includes(o.stage);
+    if (!isDispatched) return false;
+    if (isDriver) {
+      const myId = String(state.user.id || '');
+      const myName = String(state.user.name || '').trim().toLowerCase();
+      if (o.driverId && String(o.driverId) !== myId && String(o.driverName || '').trim().toLowerCase() !== myName) return false;
+    }
+    return true;
+  });
+
+  let totalInvoice = 0;
+  let totalPaid = 0;
+  const byMethod = { Cash: 0, 'KHQR / ABA': 0, 'Bank Transfer': 0 };
+  orders.forEach(o => {
+    totalInvoice += Number(o.totalAmount || 0);
+    const ex = extras[o.id] || {};
+    const pAmt = Number(ex.paidAmount || 0);
+    totalPaid += pAmt;
+    if (pAmt > 0) {
+      const m = ex.payMethod || 'Cash';
+      byMethod[m] = (byMethod[m] || 0) + pAmt;
+    }
+  });
+  const totalBalance = Math.max(0, totalInvoice - totalPaid);
+
+  return `
+    <div style="max-width:560px;margin:0 auto;display:flex;flex-direction:column;gap:12px;">
+      <div class="kpi-grid" style="margin-bottom:0;">
+        <div class="kpi-card">
+          <div class="kpi-label">Total Invoices (${orders.length})</div>
+          <div class="kpi-value" style="font-size:20px;">${formatMoney(totalInvoice)}</div>
+          <div class="kpi-sub">All assigned orders</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Total Collected</div>
+          <div class="kpi-value" style="font-size:20px;color:#16a34a;">${formatMoney(totalPaid)}</div>
+          <div class="kpi-sub">Balance: ${formatMoney(totalBalance)}</div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:0;padding:12px;">
+        <div style="font-size:12.5px;font-weight:700;color:#0f172a;margin-bottom:6px;">💵 Payment Summary by Method</div>
+        <div class="flex" style="gap:8px;flex-wrap:wrap;">
+          <span class="badge badge-green">Cash: ${formatMoney(byMethod.Cash || 0)}</span>
+          <span class="badge badge-blue">KHQR / ABA: ${formatMoney(byMethod['KHQR / ABA'] || 0)}</span>
+          <span class="badge badge-purple">Bank: ${formatMoney(byMethod['Bank Transfer'] || 0)}</span>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:0;padding:12px;">
+        <div class="card-header" style="margin-bottom:8px;">
+          <div class="card-title">Invoice List (${orders.length})</div>
+        </div>
+        ${orders.length === 0 ? '<p class="muted">No invoices yet.</p>' : orders.map(o => {
+          const ex = extras[o.id] || {};
+          const pAmt = Number(ex.paidAmount || 0);
+          const bal = Math.max(0, Number(o.totalAmount || 0) - pAmt);
+          return `
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 0;border-bottom:1px solid var(--border);">
+              <div style="min-width:0;">
+                <strong style="font-size:14px;color:#0f172a;">${escapeHtml(o.orderNo)} — ${escapeHtml(o.customerName)}</strong>
+                <div class="muted" style="font-size:11.5px;">Invoice: <strong>${formatMoney(o.totalAmount)}</strong> • Paid: <strong style="color:#16a34a;">${formatMoney(pAmt)}</strong> • Bal: <strong style="color:${bal > 0 ? '#dc2626' : '#16a34a'};">${formatMoney(bal)}</strong></div>
+              </div>
+              <div class="flex" style="gap:6px;flex-shrink:0;">
+                <button type="button" class="btn btn-secondary btn-sm" onclick="openDriverInvoiceModal('${o.id}')">📄</button>
+                <button type="button" class="btn btn-primary btn-sm" onclick="openDriverPayModal('${o.id}')">💵 Pay</button>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
     </div>
   `;
 }

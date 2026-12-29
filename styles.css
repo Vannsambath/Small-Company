@@ -695,9 +695,11 @@ tr:hover td { background: #fafbfd; }
 .driver-bottom-nav { display: none; }
 
 @media (max-width: 768px) {
+  body.driver-mobile-mode .sidebar,
+  body.driver-mobile-mode .menu-toggle-btn { display: none !important; }
   body.driver-mobile-mode .driver-bottom-nav:not(.hidden) {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(4, 1fr);
     position: fixed;
     left: 0; right: 0; bottom: 0;
     height: 62px;
