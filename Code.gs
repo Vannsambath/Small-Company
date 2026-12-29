@@ -116,6 +116,7 @@ function handleRequest(action, data) {
       // Auth
       case 'sendRegisterCode': return jsonResponse(authSendRegisterCode(data));
       case 'register': return jsonResponse(authRegister(data));
+    case 'createStaffAccount': return jsonResponse(createStaffAccount(data));
       case 'login': return jsonResponse(authLogin(data));
       case 'forgotPassword': return jsonResponse(authForgotPassword(data));
       case 'resetPassword': return jsonResponse(authResetPassword(data));
@@ -268,6 +269,46 @@ function authSendRegisterCode(data) {
     'Hi,\n\nYour 6-digit registration confirmation code is: ' + code + '\nIt expires in 15 minutes.'
   );
   return { ok: true, message: '6-digit confirmation code sent to ' + email };
+}
+
+function createStaffAccount(data) {
+  if (data.actorRole && data.actorRole !== 'Admin') {
+    return { ok: false, error: 'Only Admin can create staff accounts.' };
+  }
+  const email = String(data.email || '').trim().toLowerCase();
+  const name = String(data.name || '').trim();
+  const password = String(data.password || '');
+  if (!email || !name || password.length < 6) {
+    return { ok: false, error: 'Name, email, and password (6+ chars) are required.' };
+  }
+  const users = getSheetRows(SHEETS.USERS);
+  const existing = users.find(function(u) { return String(u.email || '').toLowerCase() === email; });
+  if (existing) {
+    const safeEx = Object.assign({}, existing);
+    delete safeEx.passwordHash;
+    delete safeEx._row;
+    return { ok: true, user: safeEx, alreadyExists: true };
+  }
+  const now = new Date().toISOString();
+  const userObj = {
+    id: genId('usr'),
+    email: email,
+    passwordHash: password,
+    name: name,
+    companyId: data.companyId,
+    role: data.role || 'Staff',
+    department: data.department || 'General',
+    status: 'Active',
+    createdAt: now,
+    joinedAt: now,
+    activeDevice: '',
+    activeSessionId: '',
+    avatarUrl: ''
+  };
+  appendRowObj(SHEETS.USERS, userObj);
+  const safeUser = Object.assign({}, userObj);
+  delete safeUser.passwordHash;
+  return { ok: true, user: safeUser };
 }
 
 function authRegister(data) {

@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.85.0';
-const APP_UPDATED_AT = '2026-12-29 11:58';
+const APP_VERSION = 'v1.94.0';
+const APP_UPDATED_AT = '2026-12-29 13:53';
 
 const IMAGE_UPLOAD_MAX_DIM = 1200;
 const IMAGE_UPLOAD_QUALITY = 0.82;
@@ -482,6 +482,24 @@ function demoApiHandler(action, data) {
       else db.AttendanceSettings.push(obj);
       saveDemoDb(db);
       return { ok: true, settings: obj };
+    }
+    case 'createStaffAccount': {
+      db.Users = db.Users || [];
+      const email = String(data.email || '').trim().toLowerCase();
+      const ex = db.Users.find(u => String(u.email || '').toLowerCase() === email);
+      if (ex) {
+        const s = { ...ex }; delete s.passwordHash;
+        return { ok: true, user: s, alreadyExists: true };
+      }
+      const userObj = {
+        id: genId('usr'), email, passwordHash: data.password, name: data.name,
+        companyId: data.companyId, role: data.role || 'Staff', department: data.department || 'General',
+        status: 'Active', createdAt: now, joinedAt: now, activeDevice: '', activeSessionId: '', avatarUrl: ''
+      };
+      db.Users.push(userObj);
+      saveDemoDb(db);
+      const s = { ...userObj }; delete s.passwordHash;
+      return { ok: true, user: s };
     }
     case 'createInvite': {
       const codeOnly = Boolean(data.codeOnly);
@@ -1340,6 +1358,7 @@ function navigate(page) {
     'work': 'Work & Tasks',
     'approvals': 'Approvals',
     'attendance': 'Attendance',
+    'customers': 'Customers',
     'sale-orders': 'Sale Order Pipeline',
     'products': 'Product Catalog',
     'stock': 'Stock Controller',
@@ -1354,6 +1373,7 @@ function navigate(page) {
     'work': '+ New Task',
     'approvals': '+ New Approval',
     'attendance': '+ Request Leave',
+    'customers': '+ Add Customer',
     'sale-orders': '+ Start Sale Order',
     'products': '+ Add Product',
     'stock': '+ Stock Adjustment',
@@ -1413,6 +1433,7 @@ function handleTopbarAction() {
     case 'work': openNewTaskModal(); break;
     case 'approvals': openNewApprovalModal(); break;
     case 'attendance': openLeaveRequestModal(); break;
+    case 'customers': openCustomerModal(); break;
     case 'sale-orders': openNewOrderModal(); break;
     case 'products': openProductModal(); break;
     case 'stock': openStockMovementModal(); break;
@@ -1468,6 +1489,7 @@ function renderCurrentPage() {
     case 'work': container.innerHTML = renderWork(); break;
     case 'approvals': container.innerHTML = renderApprovals(); break;
     case 'attendance': container.innerHTML = renderAttendance(); break;
+    case 'customers': container.innerHTML = renderCustomers(); break;
     case 'sale-orders': container.innerHTML = renderSaleOrders(); break;
     case 'products': container.innerHTML = renderProducts(); break;
     case 'stock': container.innerHTML = renderStockController(); break;
@@ -3568,14 +3590,30 @@ function isApprovalLinkedTask(t) {
   return String(t.description || '').includes('[ApprovalId:') || String(t.title || '').startsWith('[Approval]');
 }
 
+const ORDER_STAGE_POSITIONS = {
+  AccountCheck: { role: 'Accountant', department: 'Finance', label: 'Account Check' },
+  WarehouseCheck: { role: 'Warehouse', department: 'Warehouse', label: 'Warehouse Check Stock' },
+  LogisticsRoute: { role: 'Logistics', department: 'Logistics', label: 'Logistics Route & Driver' },
+  DeliveryStart: { role: 'Delivery', department: 'Delivery', label: 'Delivery Start' },
+  POD: { role: 'Delivery', department: 'Delivery', label: 'Complete POD' }
+};
+
 function getVisibleWorkTasks() {
   const meId = state.user?.id;
   const meName = String(state.user?.name || '').trim().toLowerCase();
+  const meRole = String(state.user?.role || '').trim().toLowerCase();
+  const meDept = String(state.user?.department || '').trim().toLowerCase();
   const isAdmin = state.user?.role === 'Admin';
   return state.tasks.filter(t => {
     if (isApprovalLinkedTask(t)) return false;
     if (isAdmin) return true;
-    return t.assigneeId === meId || String(t.createdBy || '').trim().toLowerCase() === meName;
+    if (t.assigneeId === meId || String(t.createdBy || '').trim().toLowerCase() === meName) return true;
+    const stgMatch = String(t.description || '').match(/\[OrderStage:([^\]]+)\]/);
+    if (stgMatch) {
+      const pos = ORDER_STAGE_POSITIONS[stgMatch[1]];
+      if (pos && (meRole === pos.role.toLowerCase() || meDept === pos.department.toLowerCase())) return true;
+    }
+    return false;
   });
 }
 
@@ -3600,11 +3638,16 @@ function renderWork() {
             </tr>
           </thead>
           <tbody>
-            ${list.length === 0 ? '<tr><td colspan="7" class="muted">No tasks found.</td></tr>' : list.map(t => `
+            ${list.length === 0 ? '<tr><td colspan="7" class="muted">No tasks found.</td></tr>' : list.map(t => {
+              const ordMatch = String(t.description || '').match(/\[OrderId:([^\]]+)\]/);
+              const ordId = ordMatch ? ordMatch[1] : '';
+              const ord = ordId ? state.saleOrders.find(x => x.id === ordId) : null;
+              const cleanDesc = String(t.description || '').replace(/\[OrderId:[^\]]+\]/g, '').replace(/\[OrderStage:[^\]]+\]/g, '').trim();
+              return `
               <tr>
                 <td>
                   <strong>${escapeHtml(t.title)}</strong>
-                  <div class="muted">${escapeHtml(t.description || '')}</div>
+                  <div class="muted">${escapeHtml(cleanDesc)}</div>
                 </td>
                 <td>${escapeHtml(t.assigneeName)}</td>
                 <td>${escapeHtml(t.department)}</td>
@@ -3612,14 +3655,15 @@ function renderWork() {
                 <td>${escapeHtml(t.dueDate || '-')}</td>
                 <td><span class="badge ${t.status === 'Completed' ? 'badge-green' : t.status === 'In Progress' ? 'badge-blue' : 'badge-yellow'}">${escapeHtml(t.status)}</span></td>
                 <td>
+                  ${ord && t.status !== 'Completed' ? renderOrderStageAction(ord) : `
                   <select onchange="changeTaskStatus('${t.id}', this.value)" style="padding:4px 8px;border-radius:6px;border:1px solid var(--border);">
                     <option ${t.status === 'Pending' ? 'selected' : ''}>Pending</option>
                     <option ${t.status === 'In Progress' ? 'selected' : ''}>In Progress</option>
                     <option ${t.status === 'Completed' ? 'selected' : ''}>Completed</option>
-                  </select>
+                  </select>`}
                 </td>
               </tr>
-            `).join('')}
+            `; }).join('')}
           </tbody>
         </table>
       </div>
@@ -6687,43 +6731,91 @@ function renderSaleOrders() {
       ${stageTabs.map(s => `<button class="pill-tab ${state.orderFilter === s ? 'active' : ''}" onclick="setOrderFilter('${s}')">${s}</button>`).join('')}
     </div>
 
-    ${orders.length === 0 ? '<div class="card"><p class="muted">No sale orders in this stage.</p></div>' : orders.map(o => {
-      const items = JSON.parse(o.itemsJson || '[]');
-      const currentIdx = ORDER_STAGES.findIndex(s => s.key === o.stage);
-      return `
-        <div class="card">
-          <div class="flex-between">
-            <div>
-              <strong style="font-size:15px;">${escapeHtml(o.orderNo)} — ${escapeHtml(o.customerName)}</strong>
-              <div class="muted">📞 ${escapeHtml(o.customerPhone)} • 📍 ${escapeHtml(o.customerAddress)} • By ${escapeHtml(o.createdBy)}</div>
-            </div>
-            <div style="text-align:right;">
-              <strong style="font-size:16px;">${formatMoney(o.totalAmount)}</strong>
-              <div><span class="badge badge-blue">${escapeHtml(o.stage)}</span></div>
-            </div>
-          </div>
-
-          <div class="stepper">
-            ${ORDER_STAGES.map((st, idx) => `
-              <div class="step-item ${idx < currentIdx || o.stage === 'Completed' ? 'done' : idx === currentIdx ? 'current' : ''}">
-                ${st.label}
-              </div>
-            `).join('')}
-          </div>
-
-          <div class="muted mb-1">
-            Items: ${items.map(i => `${escapeHtml(i.name)} × ${i.qty}`).join(', ')}
-            ${o.routeInfo ? ` • 🚚 ${escapeHtml(o.routeInfo)} (${escapeHtml(o.driverName)})` : ''}
-          </div>
-
-          <div class="flex-between mt-1">
-            <button class="btn btn-ghost btn-sm" onclick="viewOrderHistory('${o.id}')">View Stage Log</button>
-            <div>${renderOrderStageAction(o)}</div>
-          </div>
-        </div>
-      `;
-    }).join('')}
+    <div class="card">
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Date</th><th>Order No</th><th>Customer</th><th>Items</th><th>Total</th><th>Stage</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${orders.length === 0 ? '<tr><td colspan="6" class="muted">No sale orders in this stage.</td></tr>' : orders.map(o => {
+              let items = [];
+              try { items = JSON.parse(o.itemsJson || '[]'); } catch (e) {}
+              return `
+              <tr onclick="openSaleOrderDetailModal('${o.id}')" style="cursor:pointer;" title="Click to view order details">
+                <td style="white-space:nowrap;font-size:12px;">${formatTime(o.createdAt)}</td>
+                <td>
+                  <strong>${escapeHtml(o.orderNo)}</strong>
+                  <div class="muted" style="font-size:11px;">By ${escapeHtml(o.createdBy)}</div>
+                </td>
+                <td>
+                  <strong>${escapeHtml(o.customerName)}</strong>
+                  <div class="muted" style="font-size:11px;">📞 ${escapeHtml(o.customerPhone)} • 📍 ${escapeHtml(o.customerAddress)}</div>
+                </td>
+                <td><span class="badge badge-blue">${items.length} item${items.length !== 1 ? 's' : ''}</span></td>
+                <td><strong>${formatMoney(o.totalAmount)}</strong></td>
+                <td><span class="badge ${o.stage === 'Completed' ? 'badge-green' : 'badge-blue'}">${escapeHtml(o.stage)}</span></td>
+              </tr>
+            `; }).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
   `;
+}
+
+function openSaleOrderDetailModal(orderId) {
+  const o = state.saleOrders.find(x => x.id === orderId);
+  if (!o) return;
+  let items = [];
+  try { items = JSON.parse(o.itemsJson || '[]'); } catch (e) {}
+  const currentIdx = ORDER_STAGES.findIndex(s => s.key === o.stage);
+  openModal(`${o.orderNo} — ${o.customerName}`, `
+    <div style="display:flex;flex-direction:column;gap:14px;">
+      <div class="flex-between" style="flex-wrap:wrap;gap:10px;padding:12px;border-radius:10px;background:var(--surface-alt);border:1px solid var(--border);">
+        <div>
+          <strong style="font-size:16px;">${escapeHtml(o.orderNo)} — ${escapeHtml(o.customerName)}</strong>
+          <div class="muted" style="font-size:12px;margin-top:3px;">🕒 ${formatTime(o.createdAt)} • 📞 ${escapeHtml(o.customerPhone)} • 📍 ${escapeHtml(o.customerAddress)} • By ${escapeHtml(o.createdBy)}</div>
+          ${o.routeInfo ? `<div class="muted" style="font-size:12px;margin-top:2px;">🚚 ${escapeHtml(o.routeInfo)} (${escapeHtml(o.driverName)})</div>` : ''}
+        </div>
+        <div style="text-align:right;">
+          <strong style="font-size:18px;color:var(--primary);">${formatMoney(o.totalAmount)}</strong>
+          <div><span class="badge ${o.stage === 'Completed' ? 'badge-green' : 'badge-blue'}">${escapeHtml(o.stage)}</span></div>
+        </div>
+      </div>
+
+      <div class="stepper">
+        ${ORDER_STAGES.map((st, idx) => `
+          <div class="step-item ${idx < currentIdx || o.stage === 'Completed' ? 'done' : idx === currentIdx ? 'current' : ''}">
+            ${st.label}
+          </div>
+        `).join('')}
+      </div>
+
+      <div style="border:1px solid var(--border);border-radius:10px;overflow:hidden;">
+        <table style="width:100%;">
+          <thead><tr><th>Item</th><th>Qty</th><th>Price</th><th>Subtotal</th></tr></thead>
+          <tbody>
+            ${items.map(i => `
+              <tr>
+                <td><strong>${escapeHtml(i.sku ? `[${i.sku}] ` : '')}${escapeHtml(i.name)}</strong></td>
+                <td>${i.qty}</td>
+                <td>${formatMoney(i.price)}</td>
+                <td><strong>${formatMoney(i.qty * i.price)}</strong></td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+
+      <div class="flex-between" style="flex-wrap:wrap;gap:8px;">
+        <button class="btn btn-ghost btn-sm" onclick="viewOrderHistory('${o.id}')">View Stage Log</button>
+        <span class="muted" style="font-size:12px;">Approve/process via <strong>Work &amp; Tasks</strong></span>
+      </div>
+    </div>
+  `, true);
 }
 
 function setOrderFilter(s) { state.orderFilter = s; renderCurrentPage(); }
@@ -6756,14 +6848,401 @@ function renderOrderProductOptions(query = '') {
   return list.map(p => `<option value="${p.id}">[${escapeHtml(p.sku || '-')}] ${escapeHtml(p.name)} (${formatMoney(p.price)} | Stock: ${p.stock})</option>`).join('');
 }
 
+function renderOrderProductThumb(productId) {
+  const p = state.products.find(x => x.id === productId);
+  const el = document.getElementById('ord-prod-thumb');
+  if (!el) return;
+  el.innerHTML = p && p.imageUrl
+    ? `<img src="${escapeHtml(p.imageUrl)}" onclick="openMediaFullModal('image','${escapeHtml(p.imageUrl)}')" style="width:100%;height:100%;object-fit:cover;cursor:pointer;" title="Click to zoom" />`
+    : `<span style="font-size:18px;">📦</span>`;
+}
+
 function filterOrderProducts(query) {
   const sel = document.getElementById('ord-prod');
-  if (sel) sel.innerHTML = renderOrderProductOptions(query);
+  if (sel) {
+    sel.innerHTML = renderOrderProductOptions(query);
+    renderOrderProductThumb(sel.value);
+  }
+  const matchBox = document.getElementById('ord-prod-matches');
+  if (!matchBox) return;
+  const q = String(query || '').trim().toLowerCase();
+  if (!q) {
+    matchBox.classList.add('hidden');
+    matchBox.innerHTML = '';
+    return;
+  }
+  const matches = state.products.filter(p =>
+    String(p.sku || '').toLowerCase().includes(q) ||
+    String(p.name || '').toLowerCase().includes(q)
+  );
+  if (matches.length === 0) {
+    matchBox.classList.remove('hidden');
+    matchBox.innerHTML = '<div class="muted" style="padding:8px 10px;font-size:12.5px;">No matching products.</div>';
+    return;
+  }
+  matchBox.classList.remove('hidden');
+  matchBox.innerHTML = matches.map(p => `
+    <div onclick="pickOrderProduct('${p.id}')" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-bottom:1px solid var(--border);cursor:pointer;background:#fff;" onmouseover="this.style.background='#f8fafc'" onmouseout="this.style.background='#fff'">
+      <div class="flex" style="gap:8px;align-items:center;min-width:0;flex:1;">
+        ${p.imageUrl ? `<img src="${escapeHtml(p.imageUrl)}" style="width:28px;height:28px;object-fit:cover;border-radius:6px;border:1px solid var(--border);flex-shrink:0;" />` : `<span style="width:28px;height:28px;border-radius:6px;background:var(--surface-alt);border:1px solid var(--border);display:inline-flex;align-items:center;justify-content:center;font-size:13px;flex-shrink:0;">📦</span>`}
+        <div style="min-width:0;">
+          <div style="font-size:12.5px;font-weight:700;color:#0f172a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+            <code>${escapeHtml(p.sku || '-')}</code> ${escapeHtml(p.name)}
+          </div>
+          <div class="muted" style="font-size:11px;">${formatMoney(p.price)} • Stock: ${p.stock} ${escapeHtml(p.unit || '')}</div>
+        </div>
+      </div>
+      <button type="button" class="btn btn-secondary btn-sm" onclick="event.stopPropagation();quickAddOrderProduct('${p.id}')">+ Add</button>
+    </div>
+  `).join('');
+}
+
+function pickOrderProduct(productId) {
+  const sel = document.getElementById('ord-prod');
+  if (sel) sel.value = productId;
+  renderOrderProductThumb(productId);
+  document.getElementById('ord-prod-matches')?.classList.add('hidden');
+}
+
+function quickAddOrderProduct(productId) {
+  pickOrderProduct(productId);
+  addOrderLineItem();
+}
+
+function getCustomersList() {
+  const cid = state.user ? (state.user.companyId || 'default') : 'default';
+  try {
+    const raw = localStorage.getItem('sc_customers_' + cid);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch (e) {}
+  return [];
+}
+
+function saveCustomersList(list) {
+  const cid = state.user ? (state.user.companyId || 'default') : 'default';
+  try { localStorage.setItem('sc_customers_' + cid, JSON.stringify(list)); } catch (e) {}
+}
+
+function generateCustomerCode(prefix, list, field) {
+  let maxNum = 0;
+  list.forEach(c => {
+    const m = String(c[field] || '').match(/(\d+)\s*$/);
+    if (m) {
+      const n = parseInt(m[1], 10);
+      if (!isNaN(n) && n > maxNum) maxNum = n;
+    }
+  });
+  const next = Math.max(maxNum + 1, list.length + 1);
+  return prefix + String(next).padStart(4, '0');
+}
+
+function getFilteredCustomers() {
+  const list = getCustomersList();
+  const q = String(state.customerSearch || '').trim().toLowerCase();
+  if (!q) return list;
+  return list.filter(c =>
+    String(c.customerId || '').toLowerCase().includes(q) ||
+    String(c.addressId || '').toLowerCase().includes(q) ||
+    String(c.name || '').toLowerCase().includes(q) ||
+    String(c.phone || '').toLowerCase().includes(q) ||
+    String(c.address || '').toLowerCase().includes(q)
+  );
+}
+
+function renderCustomerRowsHtml(list) {
+  if (!list.length) return '<tr><td colspan="7" class="muted">No customers yet. Click "+ Add Customer" to create one.</td></tr>';
+  return list.map(c => `
+    <tr>
+      <td><code style="font-weight:700;color:var(--primary);">${escapeHtml(c.customerId)}</code></td>
+      <td><code style="font-weight:700;">${escapeHtml(c.addressId)}</code></td>
+      <td>
+        <div class="flex" style="gap:8px;align-items:center;">
+          ${c.imageUrl ? `<img src="${escapeHtml(c.imageUrl)}" onclick="openMediaFullModal('image','${escapeHtml(c.imageUrl)}')" style="width:36px;height:36px;object-fit:cover;border-radius:8px;border:1px solid var(--border);cursor:pointer;flex-shrink:0;" />` : `<span style="width:36px;height:36px;border-radius:8px;background:var(--surface-alt);border:1px solid var(--border);display:inline-flex;align-items:center;justify-content:center;font-size:16px;flex-shrink:0;">👤</span>`}
+          <div>
+            <strong>${escapeHtml(c.name)}</strong>
+            ${c.channel ? `<div><span class="badge badge-purple" style="font-size:10.5px;">${escapeHtml(c.channel)}</span></div>` : ''}
+          </div>
+        </div>
+      </td>
+      <td>${escapeHtml(c.phone || '-')}</td>
+      <td style="max-width:260px;">${escapeHtml(c.address || '-')}</td>
+      <td style="font-size:11.5px;white-space:nowrap;">
+        ${c.gps ? `<a href="https://maps.google.com/?q=${encodeURIComponent(c.gps)}" target="_blank" rel="noopener" class="badge badge-blue" style="text-decoration:none;">📍 ${escapeHtml(c.gps)}</a>` : '<span class="muted">-</span>'}
+      </td>
+      <td>
+        <div class="flex" style="gap:6px;">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="openCustomerModal('${c.id}')">Edit</button>
+          <button type="button" class="btn btn-ghost btn-sm" style="color:#dc2626;" onclick="deleteCustomer('${c.id}')">Delete</button>
+        </div>
+      </td>
+    </tr>
+  `).join('');
+}
+
+function updateCustomersTable() {
+  const list = getFilteredCustomers();
+  const tbody = document.getElementById('cus-table-tbody');
+  if (tbody) tbody.innerHTML = renderCustomerRowsHtml(list);
+  const titleEl = document.getElementById('cus-card-title');
+  const total = getCustomersList().length;
+  if (titleEl) titleEl.textContent = `Customers (${list.length}${state.customerSearch ? ' / ' + total : ''})`;
+}
+
+function renderCustomers() {
+  const list = getFilteredCustomers();
+  const total = getCustomersList().length;
+  return `
+    <div class="card">
+      <div class="card-header" style="flex-wrap:wrap;gap:8px;">
+        <div id="cus-card-title" class="card-title">Customers (${list.length}${state.customerSearch ? ' / ' + total : ''})</div>
+        <div class="flex" style="gap:8px;flex-wrap:wrap;">
+          <input type="text" id="cus-search-input" value="${escapeHtml(state.customerSearch || '')}" oninput="state.customerSearch=this.value;updateCustomersTable();" placeholder="🔍 Search Customer ID, Address ID, name..." style="padding:6px 11px;border:1px solid var(--border);border-radius:8px;font-size:13px;min-width:230px;" />
+          <button type="button" class="btn btn-primary btn-sm" onclick="openCustomerModal()">+ Add Customer</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr><th>Customer ID</th><th>Address ID</th><th>Customer / Channel</th><th>Phone</th><th>Delivery Address</th><th>GPS</th><th>Action</th></tr>
+          </thead>
+          <tbody id="cus-table-tbody">
+            ${renderCustomerRowsHtml(list)}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+}
+
+function openCustomerModal(id = '') {
+  const list = getCustomersList();
+  const c = id ? list.find(x => x.id === id) : null;
+  const autoCusId = c ? c.customerId : generateCustomerCode('CUS-', list, 'customerId');
+  const autoAddrId = c ? c.addressId : generateCustomerCode('ADDR-', list, 'addressId');
+  const channels = ['Retail', 'Wholesale', 'Online / Social', 'Distributor', 'VIP', 'Corporate', 'Walk-in'];
+  const curChannel = c ? (c.channel || 'Retail') : 'Retail';
+  const curImg = c && c.imageUrl ? c.imageUrl : '';
+  window._pendingCustomerImage = null;
+
+  openModal(c ? 'Edit Customer' : 'Add Customer', `
+    <form onsubmit="submitCustomer(event, '${id}')">
+      <div style="display:flex;align-items:center;gap:12px;margin-bottom:12px;padding:10px;border:1px solid var(--border);border-radius:10px;background:var(--surface-alt);">
+        <div id="cus-image-preview" style="width:58px;height:58px;border-radius:10px;border:1px solid var(--border);background:#fff;overflow:hidden;display:flex;align-items:center;justify-content:center;flex-shrink:0;">
+          ${curImg ? `<img src="${escapeHtml(curImg)}" style="width:100%;height:100%;object-fit:cover;" />` : `<span style="font-size:24px;">👤</span>`}
+        </div>
+        <div style="flex:1;">
+          <div style="font-size:12.5px;font-weight:700;margin-bottom:4px;">Customer / Shop Image</div>
+          <input type="file" id="cus-image-file" accept="image/*" class="hidden" onchange="handleCustomerImageSelect(event)" />
+          <div class="flex" style="gap:6px;">
+            <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('cus-image-file').click()">📷 Upload Image</button>
+            ${curImg ? `<button type="button" class="btn btn-ghost btn-sm" style="color:#dc2626;" onclick="clearCustomerImage()">Remove</button>` : ''}
+          </div>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label>Customer ID (Auto)</label>
+          <input type="text" id="cus-cid" value="${escapeHtml(autoCusId)}" required />
+        </div>
+        <div class="form-group">
+          <label>Address ID (Auto)</label>
+          <input type="text" id="cus-aid" value="${escapeHtml(autoAddrId)}" required />
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label>Customer Name</label><input type="text" id="cus-name" value="${c ? escapeHtml(c.name) : ''}" required /></div>
+        <div class="form-group"><label>Phone</label><input type="text" id="cus-phone" value="${c ? escapeHtml(c.phone || '') : ''}" required /></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label>Type / Channel</label>
+          <select id="cus-channel">
+            ${channels.map(ch => `<option value="${escapeHtml(ch)}" ${ch === curChannel ? 'selected' : ''}>${escapeHtml(ch)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="form-group">
+          <label>GPS (Lat, Lng)</label>
+          <div class="flex" style="gap:6px;">
+            <input type="text" id="cus-gps" value="${c ? escapeHtml(c.gps || '') : ''}" placeholder="11.55640, 104.92820" style="flex:1;" oninput="updateCustomerGpsPreview(this.value)" />
+            <button type="button" class="btn btn-secondary btn-sm" onclick="fillCustomerCurrentGps()">📍 GPS</button>
+          </div>
+        </div>
+      </div>
+      <div id="cus-gps-map-preview" style="margin-bottom:10px;">
+        ${c && c.gps && c.gps.includes(',') ? (() => {
+          const parts = c.gps.split(',').map(x => Number(x.trim()));
+          return !isNaN(parts[0]) && !isNaN(parts[1]) ? renderMiniGoogleMap(parts[0], parts[1], c.name || 'Customer GPS', 140) : '';
+        })() : ''}
+      </div>
+      <div class="form-group"><label>Delivery Address</label><input type="text" id="cus-addr" value="${c ? escapeHtml(c.address || '') : ''}" required /></div>
+      <button type="submit" id="cus-save-btn" class="btn btn-primary btn-full">Save Customer</button>
+    </form>
+  `);
+}
+
+function handleCustomerImageSelect(e) {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = '';
+  if (!file || !file.type.startsWith('image/')) return;
+  const reader = new FileReader();
+  reader.onload = async () => {
+    const compressed = await compressImageDataUrl(reader.result);
+    window._pendingCustomerImage = { name: file.name, dataUrl: compressed, cleared: false };
+    const prev = document.getElementById('cus-image-preview');
+    if (prev) prev.innerHTML = `<img src="${compressed}" style="width:100%;height:100%;object-fit:cover;" />`;
+  };
+  reader.readAsDataURL(file);
+}
+
+function clearCustomerImage() {
+  window._pendingCustomerImage = { cleared: true, dataUrl: '' };
+  const prev = document.getElementById('cus-image-preview');
+  if (prev) prev.innerHTML = `<span style="font-size:24px;">👤</span>`;
+}
+
+function updateCustomerGpsPreview(gpsStr) {
+  const box = document.getElementById('cus-gps-map-preview');
+  if (!box) return;
+  const parts = String(gpsStr || '').split(',').map(x => Number(x.trim()));
+  if (parts.length === 2 && !isNaN(parts[0]) && !isNaN(parts[1]) && parts[0] !== 0 && parts[1] !== 0) {
+    box.innerHTML = renderMiniGoogleMap(parts[0], parts[1], 'Customer Location', 140);
+  } else {
+    box.innerHTML = '';
+  }
+}
+
+async function fillCustomerCurrentGps() {
+  try {
+    const gps = await getCurrentGpsPosition();
+    const val = `${gps.lat.toFixed(5)}, ${gps.lng.toFixed(5)}`;
+    const inp = document.getElementById('cus-gps');
+    if (inp) inp.value = val;
+    updateCustomerGpsPreview(val);
+    showToast('GPS location captured!', 'success');
+  } catch (err) {
+    showToast(err.message || 'Could not get GPS.', 'error');
+  }
+}
+
+async function submitCustomer(e, id = '') {
+  e.preventDefault();
+  const btn = document.getElementById('cus-save-btn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+  const list = getCustomersList();
+  const existing = id ? list.find(x => x.id === id) : null;
+  let imageUrl = existing ? (existing.imageUrl || '') : '';
+  if (window._pendingCustomerImage) {
+    if (window._pendingCustomerImage.cleared) {
+      imageUrl = '';
+    } else if (window._pendingCustomerImage.dataUrl) {
+      imageUrl = window._pendingCustomerImage.dataUrl;
+      const isAppsScriptHost = typeof google !== 'undefined' && google.script && google.script.run;
+      if (state.sheetUrl || isAppsScriptHost) {
+        try {
+          if (btn) btn.textContent = 'Uploading image...';
+          const up = await apiRequest('uploadChatMedia', {
+            base64Data: String(imageUrl).replace(/^data:.*?;base64,/, ''),
+            mimeType: 'image/jpeg',
+            fileName: window._pendingCustomerImage.name || 'customer.jpg',
+            folderId: state.driveFolderId || ''
+          });
+          if (up && up.ok && up.imageUrl) imageUrl = up.imageUrl;
+        } catch (err) {}
+      }
+    }
+  }
+
+  const obj = {
+    id: id || ('cus_' + Date.now()),
+    customerId: document.getElementById('cus-cid').value.trim(),
+    addressId: document.getElementById('cus-aid').value.trim(),
+    name: document.getElementById('cus-name').value.trim(),
+    phone: document.getElementById('cus-phone').value.trim(),
+    channel: document.getElementById('cus-channel')?.value || 'Retail',
+    gps: document.getElementById('cus-gps')?.value.trim() || '',
+    imageUrl,
+    address: document.getElementById('cus-addr').value.trim(),
+    updatedAt: new Date().toISOString()
+  };
+  const idx = id ? list.findIndex(x => x.id === id) : -1;
+  if (idx >= 0) list[idx] = obj;
+  else list.unshift(obj);
+  window._pendingCustomerImage = null;
+  saveCustomersList(list);
+  closeModal();
+  renderCurrentPage();
+  showToast(`Customer "${obj.name}" (${obj.customerId}) saved!`, 'success');
+}
+
+function deleteCustomer(id) {
+  if (!confirm('Delete this customer?')) return;
+  const list = getCustomersList().filter(c => c.id !== id);
+  saveCustomersList(list);
+  renderCurrentPage();
+  showToast('Customer deleted.', 'info');
+}
+
+function onOrderCustomerSelect(cusRecordId) {
+  const c = getCustomersList().find(x => x.id === cusRecordId);
+  const badgeEl = document.getElementById('ord-cust-ids-badge');
+  if (!c) {
+    if (badgeEl) badgeEl.innerHTML = '';
+    return;
+  }
+  const nameEl = document.getElementById('ord-cust');
+  const phoneEl = document.getElementById('ord-phone');
+  const addrEl = document.getElementById('ord-addr');
+  if (nameEl) nameEl.value = c.name || '';
+  if (phoneEl) phoneEl.value = c.phone || '';
+  if (addrEl) addrEl.value = c.address || '';
+  if (badgeEl) {
+    badgeEl.innerHTML = `<span class="badge badge-blue" style="margin-right:6px;">Customer ID: <code>${escapeHtml(c.customerId)}</code></span><span class="badge badge-purple">Address ID: <code>${escapeHtml(c.addressId)}</code></span>`;
+  }
+}
+
+function renderOrderCustomerOptions(query = '') {
+  const q = String(query || '').trim().toLowerCase();
+  const customers = getCustomersList().filter(c =>
+    !q ||
+    String(c.customerId || '').toLowerCase().includes(q) ||
+    String(c.addressId || '').toLowerCase().includes(q) ||
+    String(c.name || '').toLowerCase().includes(q) ||
+    String(c.phone || '').toLowerCase().includes(q)
+  );
+  const firstOpt = `<option value="">-- Select Saved Customer (${customers.length}) --</option>`;
+  if (customers.length === 0) return '<option value="">No matching customers</option>';
+  return firstOpt + customers.map(c => `<option value="${escapeHtml(c.id)}">[${escapeHtml(c.customerId)} | ${escapeHtml(c.addressId)}] ${escapeHtml(c.name)} (${escapeHtml(c.phone || '-')})</option>`).join('');
+}
+
+function filterOrderCustomers(query) {
+  const sel = document.getElementById('ord-cust-select');
+  if (!sel) return;
+  sel.innerHTML = renderOrderCustomerOptions(query);
+  const opts = Array.from(sel.options).filter(o => o.value);
+  if (query.trim() && opts.length === 1) {
+    sel.value = opts[0].value;
+    onOrderCustomerSelect(opts[0].value);
+  }
 }
 
 function openNewOrderModal() {
+  const firstProd = state.products[0];
+  const customers = getCustomersList();
   openModal('Sale Start Order', `
     <form onsubmit="submitNewOrder(event)">
+      ${customers.length > 0 ? `
+        <div class="form-group">
+          <label>Select Customer (Customer ID • Address ID)</label>
+          <input type="text" id="ord-cust-filter" oninput="filterOrderCustomers(this.value)" placeholder="🔍 Type Customer ID, Address ID, name, or phone to filter..." style="margin-bottom:6px;" />
+          <select id="ord-cust-select" onchange="onOrderCustomerSelect(this.value)">
+            ${renderOrderCustomerOptions('')}
+          </select>
+          <div id="ord-cust-ids-badge" style="margin-top:6px;"></div>
+        </div>
+      ` : ''}
       <div class="form-row">
         <div class="form-group"><label>Customer Name</label><input type="text" id="ord-cust" required /></div>
         <div class="form-group"><label>Phone</label><input type="text" id="ord-phone" required /></div>
@@ -6771,19 +7250,25 @@ function openNewOrderModal() {
       <div class="form-group"><label>Delivery Address</label><input type="text" id="ord-addr" required /></div>
       <div class="form-group">
         <label>Select Product</label>
-        <input type="text" id="ord-prod-filter" oninput="filterOrderProducts(this.value)" placeholder="🔍 Type SKU code or product name to filter..." style="margin-bottom:6px;" />
-        <div class="flex">
-          <select id="ord-prod" style="flex:2;">
+        <div style="position:relative;">
+          <input type="text" id="ord-prod-filter" oninput="filterOrderProducts(this.value)" placeholder="🔍 Type SKU code or product name to filter..." style="margin-bottom:6px;" />
+          <div id="ord-prod-matches" class="hidden" style="margin-bottom:6px;border:1px solid var(--border);border-radius:10px;max-height:190px;overflow-y:auto;background:#fff;box-shadow:0 6px 18px rgba(15,23,42,0.08);"></div>
+        </div>
+        <div class="flex" style="align-items:center;">
+          <div id="ord-prod-thumb" style="width:38px;height:38px;border-radius:8px;border:1px solid var(--border);background:var(--surface-alt);overflow:hidden;display:flex;align-items:center;justify-content:center;flex-shrink:0;">
+            ${firstProd && firstProd.imageUrl ? `<img src="${escapeHtml(firstProd.imageUrl)}" onclick="openMediaFullModal('image','${escapeHtml(firstProd.imageUrl)}')" style="width:100%;height:100%;object-fit:cover;cursor:pointer;" />` : `<span style="font-size:18px;">📦</span>`}
+          </div>
+          <select id="ord-prod" style="flex:2;" onchange="renderOrderProductThumb(this.value)">
             ${renderOrderProductOptions('')}
           </select>
-          <input type="number" id="ord-qty" value="1" min="1" style="width:80px;" />
+          <input type="number" id="ord-qty" value="1" min="1" style="width:74px;" />
           <button type="button" class="btn btn-secondary btn-sm" onclick="addOrderLineItem()">+ Add</button>
         </div>
       </div>
       <div id="ord-items-preview" class="mb-2 muted">No items added yet.</div>
       <button type="submit" class="btn btn-primary btn-full">Submit Order → Account Check</button>
     </form>
-  `, false, true);
+  `, true, true);
   window._draftOrderItems = [];
 }
 
@@ -6810,11 +7295,19 @@ function renderDraftOrderItems() {
           </tr>
         </thead>
         <tbody>
-          ${items.map((i, idx) => `
+          ${items.map((i, idx) => {
+            const prod = state.products.find(x => x.id === i.productId);
+            const imgUrl = i.imageUrl || (prod && prod.imageUrl) || '';
+            return `
             <tr style="border-bottom:1px solid var(--border);">
               <td style="padding:8px 10px;color:#0f172a;font-weight:700;">
-                <span style="font-family:monospace;font-size:11.5px;background:#f1f5f9;padding:1px 5px;border-radius:4px;margin-right:4px;color:#0f172a;">${escapeHtml(i.sku || '-')}</span>
-                ${escapeHtml(i.name)}
+                <div class="flex" style="gap:8px;align-items:center;">
+                  ${imgUrl ? `<img src="${escapeHtml(imgUrl)}" onclick="openMediaFullModal('image','${escapeHtml(imgUrl)}')" style="width:32px;height:32px;object-fit:cover;border-radius:6px;border:1px solid var(--border);cursor:pointer;flex-shrink:0;" />` : `<span style="width:32px;height:32px;border-radius:6px;background:var(--surface-alt);border:1px solid var(--border);display:inline-flex;align-items:center;justify-content:center;font-size:14px;flex-shrink:0;">📦</span>`}
+                  <div>
+                    <span style="font-family:monospace;font-size:11.5px;background:#f1f5f9;padding:1px 5px;border-radius:4px;margin-right:4px;color:#0f172a;">${escapeHtml(i.sku || '-')}</span>
+                    <span>${escapeHtml(i.name)}</span>
+                  </div>
+                </div>
               </td>
               <td style="padding:8px;text-align:center;color:#0f172a;font-weight:700;white-space:nowrap;">${i.qty} × ${formatMoney(i.price)}</td>
               <td style="padding:8px 10px;text-align:right;color:#0f172a;font-weight:700;white-space:nowrap;">${formatMoney(i.qty * i.price)}</td>
@@ -6822,7 +7315,7 @@ function renderDraftOrderItems() {
                 <button type="button" onclick="removeOrderLineItem(${idx})" style="border:none;background:transparent;color:#dc2626;font-weight:800;cursor:pointer;font-size:14px;" title="Remove">×</button>
               </td>
             </tr>
-          `).join('')}
+          `; }).join('')}
         </tbody>
       </table>
       <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;background:#f8fafc;color:#0f172a;font-weight:800;font-size:14px;">
@@ -6849,9 +7342,49 @@ function addOrderLineItem() {
   if (existing) {
     existing.qty += qty;
   } else {
-    window._draftOrderItems.push({ productId: p.id, sku: p.sku || '', name: p.name, qty, price: Number(p.price) });
+    window._draftOrderItems.push({ productId: p.id, sku: p.sku || '', name: p.name, imageUrl: p.imageUrl || '', qty, price: Number(p.price) });
   }
   renderDraftOrderItems();
+}
+
+async function createSaleOrderStageTask(order, stageKey) {
+  const pos = ORDER_STAGE_POSITIONS[stageKey];
+  if (!order || !pos) return;
+  let assignee = null;
+  if ((stageKey === 'DeliveryStart' || stageKey === 'POD') && order.driverId) {
+    assignee = state.users.find(u => u.id === order.driverId);
+  }
+  if (!assignee) {
+    assignee = state.users.find(u => u.role === pos.role) ||
+      state.users.find(u => u.department === pos.department) ||
+      state.users.find(u => u.role === 'Admin') ||
+      state.users[0];
+  }
+  try {
+    const tRes = await apiRequest('createTask', {
+      companyId: state.user.companyId,
+      title: `[Order ${order.orderNo}] ${pos.label} — ${order.customerName}`,
+      description: `[OrderId:${order.id}][OrderStage:${stageKey}] ${order.customerPhone || ''} • ${order.customerAddress || ''} • Total ${formatMoney(order.totalAmount)}`,
+      assigneeId: assignee ? assignee.id : '',
+      assigneeName: assignee ? assignee.name : pos.role,
+      department: pos.department,
+      priority: 'High',
+      status: 'Pending',
+      createdBy: state.user.name
+    });
+    if (tRes && tRes.ok && tRes.task) state.tasks.unshift(tRes.task);
+  } catch (err) {}
+}
+
+async function completeOrderStageTasks(orderId, stageKey) {
+  const matches = state.tasks.filter(t =>
+    t.status !== 'Completed' &&
+    String(t.description || '').includes(`[OrderId:${orderId}]`) &&
+    (!stageKey || String(t.description || '').includes(`[OrderStage:${stageKey}]`))
+  );
+  for (const t of matches) {
+    await changeTaskStatus(t.id, 'Completed');
+  }
 }
 
 async function submitNewOrder(e) {
@@ -6869,10 +7402,11 @@ async function submitNewOrder(e) {
   });
   if (res.ok) {
     state.saleOrders.unshift(res.order);
+    await createSaleOrderStageTask(res.order, 'AccountCheck');
     closeModal();
     updateBadges();
     renderCurrentPage();
-    showToast('Sale Order ' + res.order.orderNo + ' started!', 'success');
+    showToast('Sale Order ' + res.order.orderNo + ' started & sent to Work & Tasks (Accountant)!', 'success');
   }
 }
 
@@ -6881,6 +7415,11 @@ async function advanceOrderSimple(orderId, completedStage, nextStage, note) {
     orderId, completedStage, nextStage, note, actorName: state.user.name
   });
   if (res.ok) {
+    await completeOrderStageTasks(orderId, completedStage);
+    const ord = state.saleOrders.find(x => x.id === orderId) || res.order;
+    if (ord && nextStage && nextStage !== 'Completed') {
+      await createSaleOrderStageTask(ord, nextStage);
+    }
     await syncFromBackend(false);
     showToast('Order moved to ' + nextStage, 'success');
   }
@@ -6909,6 +7448,9 @@ async function confirmWarehouseCheck(orderId) {
     deductStock: true, note: 'Warehouse verified & deducted stock', actorName: state.user.name
   });
   if (res.ok) {
+    await completeOrderStageTasks(orderId, 'WarehouseCheck');
+    const ord = state.saleOrders.find(x => x.id === orderId) || res.order;
+    if (ord) await createSaleOrderStageTask(ord, 'LogisticsRoute');
     closeModal();
     await syncFromBackend(false);
     showToast('Stock deducted & sent to Logistics', 'success');
@@ -6942,6 +7484,12 @@ async function submitLogisticsRoute(e, orderId) {
     note: 'Assigned ' + routeInfo, actorName: state.user.name
   });
   if (res.ok) {
+    await completeOrderStageTasks(orderId, 'LogisticsRoute');
+    const ord = state.saleOrders.find(x => x.id === orderId) || res.order;
+    if (ord) {
+      ord.driverId = did;
+      await createSaleOrderStageTask(ord, 'DeliveryStart');
+    }
     closeModal();
     await syncFromBackend(false);
     showToast('Route assigned to ' + (driver ? driver.name : 'Driver'), 'success');
@@ -7048,6 +7596,7 @@ async function submitPod(e, orderId) {
     pod, note: 'POD signed by ' + pod.recipient, actorName: state.user.name
   });
   if (res.ok) {
+    await completeOrderStageTasks(orderId, 'POD');
     closeModal();
     await syncFromBackend(false);
     showToast('POD saved & Order Delivered!', 'success');
@@ -7194,6 +7743,62 @@ async function copyGeneratedCode() {
   }
 }
 
+function openCreateRoleAccountsModal() {
+  openModal('Create 4 Role Accounts (Same Password)', `
+    <form onsubmit="submitCreateRoleAccounts(event)">
+      <div class="form-group">
+        <label>Shared Password (for all 4 accounts)</label>
+        <input type="text" id="bulk-role-pass" value="123456" minlength="6" required />
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label>1. Accountant Gmail</label><input type="email" id="role-acc-email" value="accountant@gmail.com" required /></div>
+        <div class="form-group"><label>2. Warehouse Gmail</label><input type="email" id="role-wh-email" value="warehouse@gmail.com" required /></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label>3. Logistics Gmail</label><input type="email" id="role-log-email" value="logistics@gmail.com" required /></div>
+        <div class="form-group"><label>4. Driver Gmail</label><input type="email" id="role-drv-email" value="driver@gmail.com" required /></div>
+      </div>
+      <button type="submit" id="bulk-role-btn" class="btn btn-primary btn-full">⚡ Create Accountant, Warehouse, Logistics &amp; Driver</button>
+    </form>
+  `);
+}
+
+async function submitCreateRoleAccounts(e) {
+  e.preventDefault();
+  const btn = document.getElementById('bulk-role-btn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Creating accounts...'; }
+  const password = document.getElementById('bulk-role-pass').value;
+  const defs = [
+    { name: 'Accountant', email: document.getElementById('role-acc-email').value.trim(), role: 'Accountant', department: 'Finance' },
+    { name: 'Warehouse', email: document.getElementById('role-wh-email').value.trim(), role: 'Warehouse', department: 'Warehouse' },
+    { name: 'Logistics', email: document.getElementById('role-log-email').value.trim(), role: 'Logistics', department: 'Logistics' },
+    { name: 'Driver', email: document.getElementById('role-drv-email').value.trim(), role: 'Delivery', department: 'Delivery' }
+  ];
+  let created = 0;
+  for (const d of defs) {
+    const res = await apiRequest('createStaffAccount', {
+      companyId: state.user.companyId,
+      actorRole: state.user.role,
+      name: d.name,
+      email: d.email,
+      password,
+      role: d.role,
+      department: d.department
+    });
+    if (res && res.ok && res.user) {
+      if (!state.users.some(u => u.id === res.user.id || (u.email || '').toLowerCase() === (res.user.email || '').toLowerCase())) {
+        state.users.push(res.user);
+      }
+      if (!res.alreadyExists) created++;
+    }
+  }
+  if (btn) { btn.disabled = false; btn.textContent = '⚡ Create Accountant, Warehouse, Logistics & Driver'; }
+  saveLocalCache();
+  closeModal();
+  renderCurrentPage();
+  showToast(`Done! ${created} new account(s) created (password: ${password}).`, 'success');
+}
+
 function openInviteModal() {
   openModal('Invite Teammate to Company', `
     <form onsubmit="submitInvite(event)">
@@ -7283,6 +7888,7 @@ function renderSettings() {
             <input type="text" id="user-search-input" value="${escapeHtml(state.userSearch || '')}"
               oninput="filterUsersList(this.value)" placeholder="Search name, Gmail, role..."
               style="padding:7px 11px; border:1px solid var(--border); border-radius:8px; font-size:13px; width:230px;" />
+            <button class="btn btn-secondary btn-sm" onclick="openCreateRoleAccountsModal()">⚡ Create Role Accounts</button>
             <button class="btn btn-primary btn-sm" onclick="openInviteModal()">+ Invite User</button>
           </div>
         </div>
