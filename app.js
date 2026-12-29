@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.108.0';
-const APP_UPDATED_AT = '2026-12-29 15:12';
+const APP_VERSION = 'v1.112.0';
+const APP_UPDATED_AT = '2026-12-29 15:26';
 
 function canStartSaleOrder() {
   const r = String(state.user?.role || '').trim().toLowerCase();
@@ -71,6 +71,58 @@ const STORAGE_KEYS = {
 
 const DEPARTMENTS = ['General', 'Sales', 'Finance', 'Warehouse', 'Logistics', 'Delivery', 'Operations'];
 const ROLES = ['Admin', 'Sales', 'Accountant', 'Warehouse', 'Logistics', 'Delivery', 'Staff'];
+
+function getRolesList() {
+  const cid = state.user ? (state.user.companyId || 'default') : 'default';
+  let saved = [];
+  try {
+    const raw = localStorage.getItem('sc_roles_' + cid);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) saved = parsed;
+    }
+  } catch (e) {}
+  if (saved.length === 0) saved = [...ROLES];
+  const set = new Set(saved.map(x => String(x || '').trim()).filter(Boolean));
+  (state.users || []).forEach(u => {
+    const r = String(u.role || '').trim();
+    if (r) set.add(r);
+  });
+  return Array.from(set);
+}
+
+function saveRolesList(list) {
+  const cid = state.user ? (state.user.companyId || 'default') : 'default';
+  const clean = Array.from(new Set(list.map(x => String(x || '').trim()).filter(Boolean)));
+  localStorage.setItem('sc_roles_' + cid, JSON.stringify(clean));
+  return clean;
+}
+
+function getDepartmentsList() {
+  const cid = state.user ? (state.user.companyId || 'default') : 'default';
+  let saved = [];
+  try {
+    const raw = localStorage.getItem('sc_departments_' + cid);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) saved = parsed;
+    }
+  } catch (e) {}
+  if (saved.length === 0) saved = [...DEPARTMENTS];
+  const set = new Set(saved.map(x => String(x || '').trim()).filter(Boolean));
+  (state.users || []).forEach(u => {
+    const d = String(u.department || '').trim();
+    if (d) set.add(d);
+  });
+  return Array.from(set);
+}
+
+function saveDepartmentsList(list) {
+  const cid = state.user ? (state.user.companyId || 'default') : 'default';
+  const clean = Array.from(new Set(list.map(x => String(x || '').trim()).filter(Boolean)));
+  localStorage.setItem('sc_departments_' + cid, JSON.stringify(clean));
+  return clean;
+}
 
 const ORDER_STAGES = [
   { key: 'SaleStart', label: '1. Sale Start' },
@@ -3579,7 +3631,7 @@ function openNewChatModal() {
       <div class="form-group hidden" id="chat-dept-group">
         <label>Department</label>
         <select id="new-chat-dept">
-          ${DEPARTMENTS.map(d => `<option value="${d}">${d}</option>`).join('')}
+          ${getDepartmentsList().map(d => `<option value="${d}">${d}</option>`).join('')}
         </select>
       </div>
       <button type="submit" class="btn btn-primary btn-full">Create Chat</button>
@@ -3697,13 +3749,88 @@ function getVisibleWorkTasks() {
   });
 }
 
-function renderWork() {
-  const filters = ['All', 'Pending', 'In Progress', 'Completed', 'My Tasks'];
-  const list = getVisibleWorkTasks().filter(t => {
-    if (state.workFilter === 'My Tasks') return t.assigneeId === state.user.id;
-    if (state.workFilter !== 'All') return t.status === state.workFilter;
-    return true;
+function getApprovedWorkItems() {
+  const meId = state.user?.id;
+  const meName = String(state.user?.name || '').trim().toLowerCase();
+  const items = [];
+  const seenKeys = new Set();
+
+  (state.saleOrders || []).forEach(o => {
+    if (!o) return;
+    let hist = [];
+    try { hist = JSON.parse(o.stageHistoryJson || '[]'); } catch (e) {}
+    if (!Array.isArray(hist)) hist = [];
+    hist.forEach(entry => {
+      if (!entry || entry.stage === 'SaleStart') return;
+      const actor = String(entry.actor || '').trim().toLowerCase();
+      if (!meName || actor !== meName) return;
+      const key = `ord_${o.id}_${entry.stage}`;
+      if (seenKeys.has(key)) return;
+      seenKeys.add(key);
+      const pos = ORDER_STAGE_POSITIONS[entry.stage];
+      const stageLabel = pos ? pos.label : entry.stage;
+      items.push({
+        id: `apr_ord_${o.id}_${entry.stage}`,
+        title: `[Order ${o.orderNo}] ${stageLabel} — ${o.customerName}`,
+        description: `[OrderId:${o.id}][OrderStage:${entry.stage}] ${entry.note || ''} • Total ${formatMoney(o.totalAmount)}`,
+        assigneeName: entry.actor || state.user.name,
+        department: pos ? pos.department : 'Sales',
+        priority: 'High',
+        dueDate: entry.at ? formatTime(entry.at) : '-',
+        status: 'Approved',
+        _orderId: o.id,
+        _isApprovedItem: true
+      });
+    });
   });
+
+  (state.approvals || []).forEach(a => {
+    if (!a) return;
+    const approvedByMe = hasUserApproved(a, meName) || (a.status === 'Approved' && isUserInApproval(a));
+    if (!approvedByMe) return;
+    const key = `apr_${a.id}`;
+    if (seenKeys.has(key)) return;
+    seenKeys.add(key);
+    items.push({
+      id: `apr_flow_${a.id}`,
+      title: `[Approval] ${a.title}`,
+      description: `${a.type || 'Approval'} • Requester: ${a.requesterName || '-'} • Amount: ${formatMoney(a.amount)}`,
+      assigneeName: state.user?.name || '-',
+      department: 'Approvals',
+      priority: 'Normal',
+      dueDate: a.createdAt ? formatTime(a.createdAt) : '-',
+      status: 'Approved',
+      _approvalId: a.id,
+      _isApprovedItem: true
+    });
+  });
+
+  (state.tasks || []).filter(t => !isApprovalLinkedTask(t)).forEach(t => {
+    if (t.status !== 'Completed') return;
+    const isMine = (t.assigneeId && t.assigneeId === meId) || (meName && String(t.assigneeName || '').trim().toLowerCase() === meName);
+    if (!isMine) return;
+    const ordMatch = String(t.description || '').match(/\[OrderId:([^\]]+)\]/);
+    const stgMatch = String(t.description || '').match(/\[OrderStage:([^\]]+)\]/);
+    if (ordMatch && stgMatch && seenKeys.has(`ord_${ordMatch[1]}_${stgMatch[1]}`)) return;
+    items.push({
+      ...t,
+      status: 'Approved',
+      _isApprovedItem: true
+    });
+  });
+
+  return items;
+}
+
+function renderWork() {
+  const filters = ['All', 'Pending', 'In Progress', 'Completed', 'My Tasks', 'Approved'];
+  const list = state.workFilter === 'Approved'
+    ? getApprovedWorkItems()
+    : getVisibleWorkTasks().filter(t => {
+        if (state.workFilter === 'My Tasks') return t.assigneeId === state.user.id;
+        if (state.workFilter !== 'All') return t.status === state.workFilter;
+        return true;
+      });
 
   return `
     <div class="pill-tabs">
@@ -3720,22 +3847,22 @@ function renderWork() {
           <tbody>
             ${list.length === 0 ? '<tr><td colspan="7" class="muted">No tasks found.</td></tr>' : list.map(t => {
               const ordMatch = String(t.description || '').match(/\[OrderId:([^\]]+)\]/);
-              const ordId = ordMatch ? ordMatch[1] : '';
+              const ordId = t._orderId || (ordMatch ? ordMatch[1] : '');
               const ord = ordId ? state.saleOrders.find(x => x.id === ordId) : null;
               const cleanDesc = String(t.description || '').replace(/\[OrderId:[^\]]+\]/g, '').replace(/\[OrderStage:[^\]]+\]/g, '').trim();
               return `
               <tr>
                 <td>
-                  ${ord ? `<strong style="cursor:pointer;color:var(--primary);" onclick="openSaleOrderDetailModal('${ord.id}', true)">${escapeHtml(t.title)}</strong>` : `<strong>${escapeHtml(t.title)}</strong>`}
+                  ${t._approvalId ? `<strong style="cursor:pointer;color:var(--primary);" onclick="openApprovalDetailModal('${t._approvalId}')">${escapeHtml(t.title)}</strong>` : ord ? `<strong style="cursor:pointer;color:var(--primary);" onclick="openSaleOrderDetailModal('${ord.id}', true)">${escapeHtml(t.title)}</strong>` : `<strong>${escapeHtml(t.title)}</strong>`}
                   <div class="muted">${escapeHtml(cleanDesc)}</div>
                 </td>
                 <td>${escapeHtml(t.assigneeName)}</td>
                 <td>${escapeHtml(t.department)}</td>
                 <td><span class="badge ${t.priority === 'Urgent' || t.priority === 'High' ? 'badge-red' : 'badge-blue'}">${escapeHtml(t.priority)}</span></td>
                 <td>${escapeHtml(t.dueDate || '-')}</td>
-                <td><span class="badge ${t.status === 'Completed' ? 'badge-green' : t.status === 'In Progress' ? 'badge-blue' : 'badge-yellow'}">${escapeHtml(t.status)}</span></td>
+                <td><span class="badge ${t.status === 'Completed' || t.status === 'Approved' ? 'badge-green' : t.status === 'In Progress' ? 'badge-blue' : 'badge-yellow'}">${escapeHtml(t.status)}</span></td>
                 <td>
-                  ${ord && t.status !== 'Completed' ? renderOrderStageAction(ord) : `
+                  ${t._isApprovedItem ? `<span class="badge badge-green">✓ Approved</span>` : ord && t.status !== 'Completed' ? renderOrderStageAction(ord) : `
                   <select onchange="changeTaskStatus('${t.id}', this.value)" style="padding:4px 8px;border-radius:6px;border:1px solid var(--border);">
                     <option ${t.status === 'Pending' ? 'selected' : ''}>Pending</option>
                     <option ${t.status === 'In Progress' ? 'selected' : ''}>In Progress</option>
@@ -3778,7 +3905,7 @@ function openNewTaskModal() {
         </div>
         <div class="form-group">
           <label>Department</label>
-          <select id="task-dept">${DEPARTMENTS.map(d => `<option>${d}</option>`).join('')}</select>
+          <select id="task-dept">${getDepartmentsList().map(d => `<option>${d}</option>`).join('')}</select>
         </div>
       </div>
       <div class="form-row">
@@ -5799,7 +5926,36 @@ async function submitAttendanceCheck(mode, gps, note = '') {
   showToast(mode === 'IN' ? `Checked In (${status})!` : 'Checked Out!', 'success');
 }
 
+function resolveLeaveApprover() {
+  const users = state.users || [];
+  const meId = state.user?.id;
+  const myDept = String(state.user?.department || '').trim().toLowerCase();
+  const others = users.filter(u => u && u.id !== meId);
+  const pool = others.length ? others : users;
+
+  const isMgrOrSup = u => {
+    const r = String(u.role || '').trim().toLowerCase();
+    return r === 'manager' || r === 'supervisor' || r.includes('manager') || r.includes('supervisor');
+  };
+  const isAdmin = u => String(u.role || '').trim().toLowerCase() === 'admin';
+
+  return (
+    pool.find(u => myDept && String(u.department || '').trim().toLowerCase() === myDept && isMgrOrSup(u)) ||
+    pool.find(u => isMgrOrSup(u)) ||
+    pool.find(u => isAdmin(u)) ||
+    users.find(u => isAdmin(u)) ||
+    pool[0] ||
+    users[0] ||
+    null
+  );
+}
+
 function openLeaveRequestModal() {
+  window._leavePendingFiles = [];
+  const autoApprover = resolveLeaveApprover();
+  const approverLabel = autoApprover
+    ? `${autoApprover.name} (${autoApprover.role}${autoApprover.department ? ' • ' + autoApprover.department : ''})`
+    : 'Admin';
   openModal('Request Leave Approval', `
     <form onsubmit="submitLeaveRequest(event)">
       <div class="form-group">
@@ -5817,37 +5973,121 @@ function openLeaveRequestModal() {
       </div>
       <div class="form-group"><label>Reason</label><textarea id="leave-reason" rows="2" placeholder="Reason for leave..." required></textarea></div>
       <div class="form-group">
-        <label>Approver</label>
-        <select id="leave-approver">
-          ${state.users.map(u => `<option value="${u.id}">${escapeHtml(u.name)} (${escapeHtml(u.role)})</option>`).join('')}
-        </select>
+        <label>Approver (Auto-Assigned)</label>
+        <input type="text" value="${escapeHtml(approverLabel)}" readonly style="background:var(--surface-alt);font-weight:600;cursor:default;" />
+        <input type="hidden" id="leave-approver" value="${escapeHtml(autoApprover ? autoApprover.id : '')}" />
       </div>
-      <button type="submit" class="btn btn-primary btn-full">Submit Leave Request</button>
+      <div class="form-group">
+        <label>Image Reference (Optional)</label>
+        <input type="file" id="leave-ref-files" accept="image/*" multiple style="display:none;" onchange="handleLeaveRefFilesSelect(event)" />
+        <div class="flex" style="gap:8px;align-items:center;flex-wrap:wrap;">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('leave-ref-files').click()">📎 Upload Image Reference</button>
+          <span class="muted" style="font-size:12px;">Attach supporting photo or letter</span>
+        </div>
+        <div id="leave-ref-preview" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;"></div>
+      </div>
+      <button type="submit" id="leave-submit-btn" class="btn btn-primary btn-full">Submit Leave Request</button>
     </form>
   `);
 }
 
+function handleLeaveRefFilesSelect(e) {
+  const files = Array.from(e.target.files || []);
+  if (!files.length) return;
+  if (!window._leavePendingFiles) window._leavePendingFiles = [];
+  files.forEach(file => {
+    const reader = new FileReader();
+    reader.onload = async () => {
+      let dataUrl = reader.result;
+      if (String(file.type || '').startsWith('image/')) {
+        try { dataUrl = await compressImageDataUrl(dataUrl); } catch (err) {}
+      }
+      window._leavePendingFiles.push({
+        name: file.name,
+        mimeType: file.type || 'image/jpeg',
+        isImage: true,
+        dataUrl
+      });
+      renderLeaveRefPreview();
+    };
+    reader.readAsDataURL(file);
+  });
+  e.target.value = '';
+}
+
+function removeLeaveRefFile(idx) {
+  if (!window._leavePendingFiles) return;
+  window._leavePendingFiles.splice(idx, 1);
+  renderLeaveRefPreview();
+}
+
+function renderLeaveRefPreview() {
+  const box = document.getElementById('leave-ref-preview');
+  if (!box) return;
+  const list = window._leavePendingFiles || [];
+  if (!list.length) { box.innerHTML = ''; return; }
+  box.innerHTML = list.map((f, idx) => `
+    <div style="position:relative;width:68px;height:68px;border-radius:8px;overflow:hidden;border:1px solid var(--border);background:#f8fafc;">
+      <img src="${escapeHtml(f.dataUrl)}" onclick="openMediaFullModal('image','${escapeHtml(f.dataUrl)}')" style="width:100%;height:100%;object-fit:cover;cursor:pointer;" title="${escapeHtml(f.name)}" />
+      <button type="button" onclick="removeLeaveRefFile(${idx})" style="position:absolute;top:2px;right:2px;width:18px;height:18px;border-radius:50%;border:none;background:rgba(15,23,42,0.75);color:#fff;font-size:11px;line-height:18px;text-align:center;cursor:pointer;padding:0;">×</button>
+    </div>
+  `).join('');
+}
+
 async function submitLeaveRequest(e) {
   e.preventDefault();
+  const subBtn = document.getElementById('leave-submit-btn');
+  if (subBtn) { subBtn.disabled = true; subBtn.textContent = 'Submitting...'; }
   const aid = document.getElementById('leave-approver').value;
-  const approver = state.users.find(u => u.id === aid);
+  const approver = state.users.find(u => u.id === aid) || resolveLeaveApprover();
   const leaveType = document.getElementById('leave-type').value;
   const from = document.getElementById('leave-from').value;
   const to = document.getElementById('leave-to').value;
-  const reason = document.getElementById('leave-reason').value;
+  let desc = document.getElementById('leave-reason').value;
+
+  const pendingFiles = window._leavePendingFiles || [];
+  if (pendingFiles.length > 0) {
+    const uploadedFiles = [];
+    const isAppsScriptHost = typeof google !== 'undefined' && google.script && google.script.run;
+    for (const f of pendingFiles) {
+      if (state.sheetUrl || isAppsScriptHost) {
+        try {
+          const up = await apiRequest('uploadChatMedia', {
+            base64Data: String(f.dataUrl || '').replace(/^data:.*?;base64,/, ''),
+            mimeType: f.mimeType,
+            fileName: f.name,
+            folderId: state.driveFolderId || ''
+          });
+          if (up && up.ok) {
+            uploadedFiles.push({
+              name: f.name,
+              isImage: true,
+              url: up.imageUrl || up.downloadUrl,
+              previewUrl: up.previewUrl
+            });
+            continue;
+          }
+        } catch (err) {}
+      }
+      uploadedFiles.push({ name: f.name, isImage: true, url: f.dataUrl });
+    }
+    desc += '\n__APR_FILES__:' + JSON.stringify(uploadedFiles);
+  }
 
   const res = await apiRequest('createApproval', {
     companyId: state.user.companyId,
     type: 'Leave',
     title: `${leaveType} (${from} to ${to})`,
     amount: 0,
-    description: reason,
+    description: desc,
     requesterId: state.user.id,
     requesterName: state.user.name,
     approverId: aid,
     approverName: approver ? approver.name : 'Manager'
   });
+  if (subBtn) { subBtn.disabled = false; subBtn.textContent = 'Submit Leave Request'; }
   if (!res.ok) return showToast(res.error, 'error');
+  window._leavePendingFiles = [];
   state.approvals.unshift(res.approval);
   saveLocalCache();
   closeModal();
@@ -8279,7 +8519,7 @@ function openGenerateCodeModal() {
       <div class="form-row">
         <div class="form-group">
           <label>Department</label>
-          <select id="gen-code-dept">${DEPARTMENTS.map(d => `<option>${d}</option>`).join('')}</select>
+          <select id="gen-code-dept">${getDepartmentsList().map(d => `<option>${d}</option>`).join('')}</select>
         </div>
         <div class="form-group">
           <label>Time Limit to Join</label>
@@ -8397,8 +8637,8 @@ function openInviteModal() {
     <form onsubmit="submitInvite(event)">
       <div class="form-group"><label>Teammate Gmail (@gmail.com)</label><input type="email" id="inv-email" placeholder="colleague@gmail.com" required /></div>
       <div class="form-row">
-        <div class="form-group"><label>Role</label><select id="inv-role">${ROLES.map(r => `<option>${r}</option>`).join('')}</select></div>
-        <div class="form-group"><label>Department</label><select id="inv-dept">${DEPARTMENTS.map(d => `<option>${d}</option>`).join('')}</select></div>
+        <div class="form-group"><label>Role</label><select id="inv-role">${getRolesList().map(r => `<option>${r}</option>`).join('')}</select></div>
+        <div class="form-group"><label>Department</label><select id="inv-dept">${getDepartmentsList().map(d => `<option>${d}</option>`).join('')}</select></div>
       </div>
       <button type="submit" class="btn btn-primary btn-full">Generate Invite &amp; Send Gmail</button>
     </form>
@@ -8605,6 +8845,58 @@ function renderSettings() {
         ${(!micOk || !geoOk)
           ? `<button type="button" class="btn btn-success btn-sm" onclick="requestAllPermissions(true)">Enable All Automatically</button>`
           : `<span class="badge badge-green">✓ All permissions enabled — popup will not ask again</span>`}
+      </div>
+    `;
+  } else if (activeTab === 'roles_depts' && isAdmin) {
+    const rolesList = getRolesList();
+    const deptsList = getDepartmentsList();
+    contentHtml = `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-title">Roles (${rolesList.length})</div>
+            <div class="muted">Add or edit user roles available when inviting or editing users</div>
+          </div>
+        </div>
+        <form onsubmit="addRoleSetting(event)" class="flex" style="gap:8px;margin-bottom:14px;">
+          <input type="text" id="new-role-name" placeholder="New role name (e.g. Manager, Supervisor, Cashier)..." required style="flex:1;padding:8px 12px;border:1px solid var(--border);border-radius:8px;font-size:13.5px;" />
+          <button type="submit" class="btn btn-primary btn-sm">+ Add Role</button>
+        </form>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;">
+          ${rolesList.map(r => `
+            <span class="badge badge-purple" style="display:inline-flex;align-items:center;gap:8px;padding:6px 12px;font-size:13px;">
+              <span>🛡️ ${escapeHtml(r)}</span>
+              ${r !== 'Admin' && r !== 'Staff' ? `
+                <button type="button" onclick="editRoleSetting('${escapeHtml(r)}')" style="border:none;background:transparent;color:#4f46e5;font-weight:700;cursor:pointer;font-size:12px;line-height:1;" title="Edit Role">✏️</button>
+                <button type="button" onclick="deleteRoleSetting('${escapeHtml(r)}')" style="border:none;background:transparent;color:#dc2626;font-weight:800;cursor:pointer;font-size:14px;line-height:1;" title="Delete Role">×</button>
+              ` : ''}
+            </span>
+          `).join('')}
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-title">Departments (${deptsList.length})</div>
+            <div class="muted">Add or edit departments available across users, tasks, and channels</div>
+          </div>
+        </div>
+        <form onsubmit="addDepartmentSetting(event)" class="flex" style="gap:8px;margin-bottom:14px;">
+          <input type="text" id="new-dept-name" placeholder="New department name (e.g. HR, Marketing, IT)..." required style="flex:1;padding:8px 12px;border:1px solid var(--border);border-radius:8px;font-size:13.5px;" />
+          <button type="submit" class="btn btn-primary btn-sm">+ Add Department</button>
+        </form>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;">
+          ${deptsList.map(d => `
+            <span class="badge badge-blue" style="display:inline-flex;align-items:center;gap:8px;padding:6px 12px;font-size:13px;">
+              <span>🏢 ${escapeHtml(d)}</span>
+              ${d !== 'General' ? `
+                <button type="button" onclick="editDepartmentSetting('${escapeHtml(d)}')" style="border:none;background:transparent;color:#2563eb;font-weight:700;cursor:pointer;font-size:12px;line-height:1;" title="Edit Department">✏️</button>
+                <button type="button" onclick="deleteDepartmentSetting('${escapeHtml(d)}')" style="border:none;background:transparent;color:#dc2626;font-weight:800;cursor:pointer;font-size:14px;line-height:1;" title="Delete Department">×</button>
+              ` : ''}
+            </span>
+          `).join('')}
+        </div>
       </div>
     `;
   } else if (activeTab === 'categories' && isAdmin) {
@@ -8834,6 +9126,9 @@ function renderSettings() {
           <span>🔐</span><span>App Permissions</span>
         </button>
         ${isAdmin ? `
+        <button type="button" class="settings-menu-btn ${activeTab === 'roles_depts' ? 'active' : ''}" onclick="setSettingsTab('roles_depts')">
+          <span>🛡️</span><span>Roles &amp; Departments</span>
+        </button>
         <button type="button" class="settings-menu-btn ${activeTab === 'categories' ? 'active' : ''}" onclick="setSettingsTab('categories')">
           <span>🏷️</span><span>Categories</span>
         </button>
@@ -8856,6 +9151,114 @@ function renderSettings() {
       </div>
     </div>
   `;
+}
+
+function addRoleSetting(e) {
+  e.preventDefault();
+  if (!state.user || state.user.role !== 'Admin') return;
+  const inp = document.getElementById('new-role-name');
+  const name = (inp ? inp.value : '').trim();
+  if (!name) return;
+  const list = getRolesList();
+  if (list.some(r => r.toLowerCase() === name.toLowerCase())) {
+    return showToast('Role already exists.', 'error');
+  }
+  list.push(name);
+  saveRolesList(list);
+  if (inp) inp.value = '';
+  renderCurrentPage();
+  showToast(`Role "${name}" added!`, 'success');
+}
+
+function editRoleSetting(oldName) {
+  if (!state.user || state.user.role !== 'Admin') return;
+  if (oldName === 'Admin' || oldName === 'Staff') return;
+  openModal('Edit Role', `
+    <form onsubmit="saveEditedRoleSetting(event, '${escapeHtml(oldName)}')">
+      <div class="form-group">
+        <label>Role Name</label>
+        <input type="text" id="edit-role-name" value="${escapeHtml(oldName)}" required />
+      </div>
+      <button type="submit" class="btn btn-primary btn-full">Save Role</button>
+    </form>
+  `);
+}
+
+function saveEditedRoleSetting(e, oldName) {
+  e.preventDefault();
+  const newName = (document.getElementById('edit-role-name')?.value || '').trim();
+  if (!newName) return;
+  const list = getRolesList();
+  if (newName.toLowerCase() !== oldName.toLowerCase() && list.some(r => r.toLowerCase() === newName.toLowerCase())) {
+    return showToast('Role already exists.', 'error');
+  }
+  saveRolesList(list.map(r => (r === oldName ? newName : r)));
+  (state.users || []).forEach(u => { if (u.role === oldName) u.role = newName; });
+  closeModal();
+  renderCurrentPage();
+  showToast(`Role updated to "${newName}"!`, 'success');
+}
+
+function deleteRoleSetting(roleName) {
+  if (!state.user || state.user.role !== 'Admin') return;
+  if (roleName === 'Admin' || roleName === 'Staff') return;
+  saveRolesList(getRolesList().filter(r => r !== roleName));
+  renderCurrentPage();
+  showToast(`Role "${roleName}" removed.`, 'info');
+}
+
+function addDepartmentSetting(e) {
+  e.preventDefault();
+  if (!state.user || state.user.role !== 'Admin') return;
+  const inp = document.getElementById('new-dept-name');
+  const name = (inp ? inp.value : '').trim();
+  if (!name) return;
+  const list = getDepartmentsList();
+  if (list.some(d => d.toLowerCase() === name.toLowerCase())) {
+    return showToast('Department already exists.', 'error');
+  }
+  list.push(name);
+  saveDepartmentsList(list);
+  if (inp) inp.value = '';
+  renderCurrentPage();
+  showToast(`Department "${name}" added!`, 'success');
+}
+
+function editDepartmentSetting(oldName) {
+  if (!state.user || state.user.role !== 'Admin') return;
+  if (oldName === 'General') return;
+  openModal('Edit Department', `
+    <form onsubmit="saveEditedDepartmentSetting(event, '${escapeHtml(oldName)}')">
+      <div class="form-group">
+        <label>Department Name</label>
+        <input type="text" id="edit-dept-name" value="${escapeHtml(oldName)}" required />
+      </div>
+      <button type="submit" class="btn btn-primary btn-full">Save Department</button>
+    </form>
+  `);
+}
+
+function saveEditedDepartmentSetting(e, oldName) {
+  e.preventDefault();
+  const newName = (document.getElementById('edit-dept-name')?.value || '').trim();
+  if (!newName) return;
+  const list = getDepartmentsList();
+  if (newName.toLowerCase() !== oldName.toLowerCase() && list.some(d => d.toLowerCase() === newName.toLowerCase())) {
+    return showToast('Department already exists.', 'error');
+  }
+  saveDepartmentsList(list.map(d => (d === oldName ? newName : d)));
+  (state.users || []).forEach(u => { if (u.department === oldName) u.department = newName; });
+  closeModal();
+  renderCurrentPage();
+  showToast(`Department updated to "${newName}"!`, 'success');
+}
+
+function deleteDepartmentSetting(deptName) {
+  if (!state.user || state.user.role !== 'Admin') return;
+  if (deptName === 'General') return;
+  saveDepartmentsList(getDepartmentsList().filter(d => d !== deptName));
+  renderCurrentPage();
+  showToast(`Department "${deptName}" removed.`, 'info');
 }
 
 function addProductCategorySetting(e) {
@@ -8983,13 +9386,13 @@ function openEditUserModal(userId) {
         <div class="form-group">
           <label>Role</label>
           <select id="edit-usr-role">
-            ${ROLES.map(r => `<option ${u.role === r ? 'selected' : ''}>${r}</option>`).join('')}
+            ${getRolesList().map(r => `<option ${u.role === r ? 'selected' : ''}>${r}</option>`).join('')}
           </select>
         </div>
         <div class="form-group">
           <label>Department</label>
           <select id="edit-usr-dept">
-            ${DEPARTMENTS.map(d => `<option ${u.department === d ? 'selected' : ''}>${d}</option>`).join('')}
+            ${getDepartmentsList().map(d => `<option ${u.department === d ? 'selected' : ''}>${d}</option>`).join('')}
           </select>
         </div>
       </div>
