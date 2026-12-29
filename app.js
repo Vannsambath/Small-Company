@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.96.0';
-const APP_UPDATED_AT = '2026-12-29 14:13';
+const APP_VERSION = 'v1.97.0';
+const APP_UPDATED_AT = '2026-12-29 14:16';
 
 const IMAGE_UPLOAD_MAX_DIM = 1200;
 const IMAGE_UPLOAD_QUALITY = 0.82;
@@ -1912,7 +1912,7 @@ function renderChat() {
         <div class="chat-header">
           <div class="flex" style="min-width:0;">
             <button type="button" class="btn btn-ghost btn-sm mobile-chat-back" onclick="backToChatList()" title="Back to Channels">←</button>
-            <div class="flex" ${activePeer ? `style="cursor:pointer;min-width:0;" onclick="openViewUserModal('${activePeer.id}')" title="Click to view user information"` : 'style="min-width:0;"'}>
+            <div class="flex" ${activePeer ? `style="cursor:pointer;min-width:0;" onclick="openViewUserModal('${activePeer.id}')" title="Click to view user information"` : activeRoom ? `style="cursor:pointer;min-width:0;" onclick="openChatRoomMembersModal('${activeRoom.id}')" title="Click to view all members"` : 'style="min-width:0;"'}>
               ${activePeer ? renderAvatar(activePeer, 34, 13) : ''}
               <div style="min-width:0;">
                 <div class="flex" style="gap:6px;min-width:0;">
@@ -1923,7 +1923,7 @@ function renderChat() {
               </div>
             </div>
           </div>
-          ${activePeer ? `<button type="button" class="btn btn-ghost btn-sm" onclick="openViewUserModal('${activePeer.id}')">ℹ Info</button>` : ''}
+          ${activePeer ? `<button type="button" class="btn btn-ghost btn-sm" onclick="openViewUserModal('${activePeer.id}')">ℹ Info</button>` : activeRoom ? `<button type="button" class="btn btn-ghost btn-sm" onclick="openChatRoomMembersModal('${activeRoom.id}')">👥 Members (${state.users.length})</button>` : ''}
         </div>
         <div class="chat-messages" id="chat-messages-box">
           ${roomMessages.length === 0 ? '<p class="muted">No messages yet. Say hello!</p>' : roomMessages.map((m, idx) => {
@@ -8346,6 +8346,48 @@ function filterUsersList(val) {
   if (inp) { inp.focus(); inp.setSelectionRange(val.length, val.length); }
 }
 
+async function chatWithUserFromPopup(userId) {
+  closeModal();
+  if (state.currentPage !== 'chat') navigate('chat');
+  await startDirectChatWithUser(userId);
+}
+
+function openChatRoomMembersModal(roomId) {
+  const room = state.chatRooms.find(r => r.id === roomId);
+  if (!room) return;
+  let members = state.users;
+  try {
+    const ids = JSON.parse(room.membersJson || '[]');
+    if (Array.isArray(ids) && ids.length > 0 && room.name !== '#general' && room.department !== 'General') {
+      members = state.users.filter(u => ids.includes(u.id));
+    }
+  } catch (e) {}
+
+  openModal(`${room.name} — Members (${members.length})`, `
+    <div style="display:flex;flex-direction:column;gap:8px;max-height:60vh;overflow-y:auto;">
+      ${members.length === 0 ? '<div class="muted">No members found.</div>' : members.map(u => `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:#fff;">
+          <div class="flex" style="gap:10px;align-items:center;min-width:0;cursor:pointer;" onclick="openViewUserModal('${u.id}')">
+            ${renderAvatar(u, 36, 14)}
+            <div style="min-width:0;">
+              <div class="flex" style="gap:6px;align-items:center;">
+                <strong>${escapeHtml(u.name)}</strong>
+                ${renderOnlineDot(u)}
+                ${u.id === state.user.id ? '<span class="badge badge-blue" style="font-size:10px;">You</span>' : ''}
+              </div>
+              <div class="muted" style="font-size:12px;">${escapeHtml(u.role)} • ${escapeHtml(u.department)}</div>
+            </div>
+          </div>
+          <div class="flex" style="gap:6px;flex-shrink:0;">
+            <button type="button" class="btn btn-secondary btn-sm" onclick="openViewUserModal('${u.id}')">View</button>
+            ${u.id !== state.user.id ? `<button type="button" class="btn btn-primary btn-sm" onclick="chatWithUserFromPopup('${u.id}')">💬 Chat</button>` : ''}
+          </div>
+        </div>
+      `).join('')}
+    </div>
+  `);
+}
+
 function openViewUserModal(userId) {
   const u = state.users.find(x => x.id === userId);
   if (!u) return;
@@ -8354,12 +8396,15 @@ function openViewUserModal(userId) {
   const userApprovals = state.approvals.filter(a => a.requesterId === u.id).length;
 
   openModal('User Details — ' + u.name, `
-    <div style="display:flex;align-items:center;gap:14px;margin-bottom:16px;">
-      <span ${u.avatarUrl ? `style="cursor:pointer;" onclick="openMediaFullModal('image','${u.avatarUrl}')" title="Click to view full photo"` : ''}>${renderAvatar(u, 52, 20)}</span>
-      <div>
-        <strong style="font-size:17px;">${escapeHtml(u.name)}</strong>
-        <div class="muted">${escapeHtml(u.email)}</div>
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-bottom:16px;">
+      <div style="display:flex;align-items:center;gap:14px;">
+        <span ${u.avatarUrl ? `style="cursor:pointer;" onclick="openMediaFullModal('image','${u.avatarUrl}')" title="Click to view full photo"` : ''}>${renderAvatar(u, 52, 20)}</span>
+        <div>
+          <strong style="font-size:17px;">${escapeHtml(u.name)}</strong>
+          <div class="muted">${escapeHtml(u.email)}</div>
+        </div>
       </div>
+      ${u.id !== state.user.id ? `<button type="button" class="btn btn-primary btn-sm" onclick="chatWithUserFromPopup('${u.id}')">💬 Chat to ${escapeHtml(u.name)}</button>` : ''}
     </div>
     <div class="card" style="background:var(--surface-alt);margin-bottom:12px;">
       <div><strong>Staff ID:</strong> <code>${escapeHtml(getStaffId(u))}</code></div>
