@@ -5,12 +5,12 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.112.0';
-const APP_UPDATED_AT = '2026-12-29 15:26';
+const APP_VERSION = 'v1.121.0';
+const APP_UPDATED_AT = '2026-12-29 16:51';
 
 function canStartSaleOrder() {
   const r = String(state.user?.role || '').trim().toLowerCase();
-  return r === 'sales' || r === 'sale' || r === 'accountant';
+  return r === 'admin' || r === 'sales' || r === 'sale' || r === 'accountant';
 }
 
 const IMAGE_UPLOAD_MAX_DIM = 1200;
@@ -70,7 +70,7 @@ const STORAGE_KEYS = {
 };
 
 const DEPARTMENTS = ['General', 'Sales', 'Finance', 'Warehouse', 'Logistics', 'Delivery', 'Operations'];
-const ROLES = ['Admin', 'Sales', 'Accountant', 'Warehouse', 'Logistics', 'Delivery', 'Staff'];
+const ROLES = ['Admin', 'Sales', 'Accountant', 'Warehouse', 'Stock Controller', 'Logistics', 'Delivery', 'Staff'];
 
 function getRolesList() {
   const cid = state.user ? (state.user.companyId || 'default') : 'default';
@@ -1449,6 +1449,7 @@ function navigate(page) {
     'sale-orders': 'Sale Order Pipeline',
     'products': 'Product Catalog',
     'stock': 'Stock Controller',
+    'logistics': 'Logistics',
     'delivery': 'Delivery & POD',
     'driver-pay': 'Pay & Invoices',
     'warehouses': 'Warehouse Location',
@@ -1465,6 +1466,7 @@ function navigate(page) {
     'sale-orders': canStartSaleOrder() ? '+ Start Sale Order' : '',
     'products': '+ Add Product',
     'stock': '+ Stock Adjustment',
+    'logistics': '+ Add Vehicle',
     'delivery': '↻ Refresh Routes',
     'driver-pay': '',
     'warehouses': '',
@@ -1532,6 +1534,7 @@ function handleTopbarAction() {
     case 'sale-orders': openNewOrderModal(); break;
     case 'products': openProductModal(); break;
     case 'stock': openStockMovementModal(); break;
+    case 'logistics': addLogisticsVehicleFromPage(); break;
     case 'delivery': syncFromBackend(true); break;
     case 'company':
     case 'settings': openInviteModal(); break;
@@ -1588,6 +1591,7 @@ function renderCurrentPage() {
     case 'sale-orders': container.innerHTML = renderSaleOrders(); break;
     case 'products': container.innerHTML = renderProducts(); break;
     case 'stock': container.innerHTML = renderStockController(); break;
+    case 'logistics': container.innerHTML = renderLogisticsPage(); break;
     case 'delivery': container.innerHTML = renderDelivery(); break;
     case 'driver-pay': container.innerHTML = renderDriverPaySummary(); break;
     case 'warehouses': container.innerHTML = renderWarehousesPage(); break;
@@ -3689,10 +3693,15 @@ function isApprovalLinkedTask(t) {
 const ORDER_STAGE_POSITIONS = {
   AccountCheck: { role: 'Accountant', department: 'Finance', label: 'Account Check' },
   WarehouseCheck: { role: 'Warehouse', department: 'Warehouse', label: 'Warehouse Check Stock' },
+  StockControllerCheck: { role: 'Stock Controller', department: 'Warehouse', label: 'Stock Controller Confirm' },
   LogisticsRoute: { role: 'Logistics', department: 'Logistics', label: 'Logistics Route & Driver' },
   DeliveryStart: { role: 'Delivery', department: 'Delivery', label: 'Delivery Start' },
   POD: { role: 'Delivery', department: 'Delivery', label: 'Complete POD' }
 };
+
+function normRoleName(r) {
+  return String(r || '').trim().toLowerCase().replace(/\s+/g, '');
+}
 
 function getVisibleWorkTasks() {
   const meId = state.user?.id;
@@ -3718,7 +3727,7 @@ function getVisibleWorkTasks() {
       assignee = state.users.find(u => u.id === o.driverId);
     }
     if (!assignee) {
-      assignee = state.users.find(u => u.role === pos.role) || state.users.find(u => u.department === pos.department);
+      assignee = state.users.find(u => normRoleName(u.role) === normRoleName(pos.role)) || state.users.find(u => u.department === pos.department);
     }
     virtualOrderTasks.push({
       id: `vord_${o.id}_${o.stage}`,
@@ -3742,8 +3751,12 @@ function getVisibleWorkTasks() {
     if (String(t.createdBy || '').trim().toLowerCase() === meName) return true;
     const stgMatch = String(t.description || '').match(/\[OrderStage:([^\]]+)\]/);
     if (stgMatch) {
-      const pos = ORDER_STAGE_POSITIONS[stgMatch[1]];
-      if (pos && (meRole === pos.role.toLowerCase() || meDept === pos.department.toLowerCase())) return true;
+      const stageKey = stgMatch[1];
+      const pos = ORDER_STAGE_POSITIONS[stageKey];
+      if (pos) {
+        if (normRoleName(meRole) === normRoleName(pos.role)) return true;
+        if (stageKey !== 'StockControllerCheck' && meDept === pos.department.toLowerCase()) return true;
+      }
     }
     return false;
   });
@@ -7217,7 +7230,7 @@ function openSaleOrderDetailModal(orderId, fromWork = false) {
   try { items = JSON.parse(o.itemsJson || '[]'); } catch (e) {}
   const currentIdx = ORDER_STAGES.findIndex(s => s.key === o.stage);
   const userRole = String(state.user?.role || '').trim().toLowerCase();
-  const isAccountantView = fromWork && o.stage === 'AccountCheck' && (userRole === 'accountant' || userRole === 'admin');
+  const isAccountantView = fromWork && o.stage === 'AccountCheck' && userRole === 'accountant';
   const chk = getAccountOrderCheckState(orderId);
 
   const checkBtnHtml = (checked, key) => `
@@ -7304,13 +7317,19 @@ function openSaleOrderDetailModal(orderId, fromWork = false) {
 function setOrderFilter(s) { state.orderFilter = s; renderCurrentPage(); }
 
 function renderOrderStageAction(o) {
+  if (o.stage === 'Completed') {
+    return `<span class="badge badge-green">✓ Delivered (POD Complete)</span>`;
+  }
+  if (String(state.user?.role || '').trim().toLowerCase() === 'admin') {
+    return `<span class="badge badge-yellow">👁 View Only (Admin)</span>`;
+  }
   switch (o.stage) {
     case 'AccountCheck':
       return `<button class="btn btn-primary btn-sm" onclick="advanceOrderSimple('${o.id}','AccountCheck','WarehouseCheck','Accountant verified product & payment')">✓ Account Approve → Warehouse</button>`;
     case 'WarehouseCheck':
       return `<button class="btn btn-primary btn-sm" onclick="openWarehouseCheckModal('${o.id}')">📦 Warehouse Check Stock</button>`;
     case 'StockControllerCheck':
-      return `<span class="badge badge-yellow">⏳ Pending Stock Controller</span>`;
+      return `<button class="btn btn-primary btn-sm" onclick="confirmStockControllerOrder('${o.id}')">✓ Stock Controller Confirm → Logistics</button>`;
     case 'LogisticsRoute':
       return `<button class="btn btn-primary btn-sm" onclick="openLogisticsModal('${o.id}')">🗺 Assign Route &amp; Driver</button>`;
     case 'DeliveryStart':
@@ -7336,10 +7355,21 @@ function renderOrderProductOptions(query = '') {
 function renderOrderProductThumb(productId) {
   const p = state.products.find(x => x.id === productId);
   const el = document.getElementById('ord-prod-thumb');
-  if (!el) return;
-  el.innerHTML = p && p.imageUrl
-    ? `<img src="${escapeHtml(p.imageUrl)}" onclick="openMediaFullModal('image','${escapeHtml(p.imageUrl)}')" style="width:100%;height:100%;object-fit:cover;cursor:pointer;" title="Click to zoom" />`
-    : `<span style="font-size:18px;">📦</span>`;
+  if (el) {
+    el.innerHTML = p && p.imageUrl
+      ? `<img src="${escapeHtml(p.imageUrl)}" onclick="openMediaFullModal('image','${escapeHtml(p.imageUrl)}')" style="width:100%;height:100%;object-fit:cover;cursor:pointer;" title="Click to zoom" />`
+      : `<span style="font-size:18px;">📦</span>`;
+  }
+  const stockBadge = document.getElementById('ord-prod-stock-badge');
+  if (stockBadge) {
+    stockBadge.innerHTML = p
+      ? `<span class="badge badge-red" style="font-weight:700;">Stock: ${p.stock} ${escapeHtml(p.unit || '')}</span>`
+      : '';
+  }
+  const qtyInput = document.getElementById('ord-qty');
+  if (qtyInput && p) {
+    qtyInput.max = Math.max(1, Number(p.stock) || 0);
+  }
 }
 
 function filterOrderProducts(query) {
@@ -7374,7 +7404,7 @@ function filterOrderProducts(query) {
           <div style="font-size:12.5px;font-weight:700;color:#0f172a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
             <code>${escapeHtml(p.sku || '-')}</code> ${escapeHtml(p.name)}
           </div>
-          <div class="muted" style="font-size:11px;">${formatMoney(p.price)} • Stock: ${p.stock} ${escapeHtml(p.unit || '')}</div>
+          <div class="muted" style="font-size:11px;">${formatMoney(p.price)} • <span style="color:#dc2626;font-weight:700;">Stock: ${p.stock} ${escapeHtml(p.unit || '')}</span></div>
         </div>
       </div>
       <button type="button" class="btn btn-secondary btn-sm" onclick="event.stopPropagation();quickAddOrderProduct('${p.id}')">+ Add</button>
@@ -7715,7 +7745,7 @@ function filterOrderCustomers(query) {
 
 function openNewOrderModal() {
   if (!canStartSaleOrder()) {
-    return showToast('Only Sales and Accountant roles can start a sale order.', 'error');
+    return showToast('Only Admin, Sales, and Accountant roles can start a sale order.', 'error');
   }
   const firstProd = state.products[0];
   const customers = getCustomersList();
@@ -7746,10 +7776,13 @@ function openNewOrderModal() {
           <div id="ord-prod-thumb" style="width:38px;height:38px;border-radius:8px;border:1px solid var(--border);background:var(--surface-alt);overflow:hidden;display:flex;align-items:center;justify-content:center;flex-shrink:0;">
             ${firstProd && firstProd.imageUrl ? `<img src="${escapeHtml(firstProd.imageUrl)}" onclick="openMediaFullModal('image','${escapeHtml(firstProd.imageUrl)}')" style="width:100%;height:100%;object-fit:cover;cursor:pointer;" />` : `<span style="font-size:18px;">📦</span>`}
           </div>
-          <select id="ord-prod" style="flex:2;" onchange="renderOrderProductThumb(this.value)">
+          <select id="ord-prod" style="flex:2;min-width:0;" onchange="renderOrderProductThumb(this.value)">
             ${renderOrderProductOptions('')}
           </select>
-          <input type="number" id="ord-qty" value="1" min="1" style="width:74px;" />
+          <span id="ord-prod-stock-badge" style="flex-shrink:0;white-space:nowrap;">
+            ${firstProd ? `<span class="badge badge-red" style="font-weight:700;">Stock: ${firstProd.stock} ${escapeHtml(firstProd.unit || '')}</span>` : ''}
+          </span>
+          <input type="number" id="ord-qty" value="1" min="1" ${firstProd ? `max="${Math.max(1, Number(firstProd.stock) || 0)}"` : ''} style="width:74px;" />
           <button type="button" class="btn btn-secondary btn-sm" onclick="addOrderLineItem()">+ Add</button>
         </div>
       </div>
@@ -7822,11 +7855,25 @@ function removeOrderLineItem(idx) {
 
 function addOrderLineItem() {
   const pid = document.getElementById('ord-prod').value;
-  const qty = Number(document.getElementById('ord-qty').value || 1);
+  const qtyInput = document.getElementById('ord-qty');
+  const qty = Math.floor(Number(qtyInput ? qtyInput.value : 1) || 0);
   const p = state.products.find(x => x.id === pid);
   if (!p) return;
+  if (qty <= 0) {
+    return showToast('Quantity must be at least 1.', 'error');
+  }
+  const avail = Number(p.stock) || 0;
+  if (avail <= 0) {
+    return showToast(`"${p.name}" is out of stock (0 available).`, 'error');
+  }
   window._draftOrderItems = window._draftOrderItems || [];
   const existing = window._draftOrderItems.find(x => x.productId === p.id);
+  const existingQty = existing ? Number(existing.qty) || 0 : 0;
+  if (existingQty + qty > avail) {
+    const remaining = Math.max(0, avail - existingQty);
+    if (qtyInput && remaining > 0) qtyInput.value = remaining;
+    return showToast(`Cannot exceed current stock for "${p.name}" (Stock: ${avail}${existingQty > 0 ? `, already added: ${existingQty}` : ''}).`, 'error');
+  }
   if (existing) {
     existing.qty += qty;
   } else {
@@ -7878,10 +7925,17 @@ async function completeOrderStageTasks(orderId, stageKey) {
 async function submitNewOrder(e) {
   e.preventDefault();
   if (!canStartSaleOrder()) {
-    return showToast('Only Sales and Accountant roles can start a sale order.', 'error');
+    return showToast('Only Admin, Sales, and Accountant roles can start a sale order.', 'error');
   }
   if (!window._draftOrderItems || window._draftOrderItems.length === 0) {
     return showToast('Please click "+ Add" to add at least one product.', 'error');
+  }
+  for (const item of window._draftOrderItems) {
+    const p = state.products.find(x => x.id === item.productId);
+    const avail = p ? (Number(p.stock) || 0) : 0;
+    if (Number(item.qty) > avail) {
+      return showToast(`"${item.name}" exceeds current stock (${item.qty} ordered, ${avail} available).`, 'error');
+    }
   }
   const res = await apiRequest('createSaleOrder', {
     companyId: state.user.companyId,
@@ -7941,32 +7995,389 @@ async function confirmWarehouseCheck(orderId) {
   });
   if (res.ok) {
     await completeOrderStageTasks(orderId, 'WarehouseCheck');
+    const ord = state.saleOrders.find(x => x.id === orderId) || res.order;
+    if (ord) await createSaleOrderStageTask(ord, 'StockControllerCheck');
     closeModal();
     await syncFromBackend(false);
     showToast('Stock deducted & sent to Stock Controller for confirmation!', 'success');
   }
 }
 
-function getLogisticsVehicles() {
+function getLogisticsVehicleRecords() {
   const cid = state.user ? (state.user.companyId || 'default') : 'default';
+  try {
+    const raw2 = localStorage.getItem('sc_vehicles_v2_' + cid);
+    if (raw2) {
+      const parsed = JSON.parse(raw2);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch (e) {}
+  let names = ['Truck 01 (2T)', 'Van 01 (1T)', 'Van 02 (1T)', 'Motorbike 01'];
   try {
     const raw = localStorage.getItem('sc_vehicles_' + cid);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      if (Array.isArray(parsed) && parsed.length > 0) names = parsed;
     }
   } catch (e) {}
-  return ['Truck 01 (2T)', 'Van 01 (1T)', 'Van 02 (1T)', 'Motorbike 01'];
+  const records = names.map((n, idx) => ({
+    id: 'veh_' + (idx + 1),
+    name: String(n),
+    plate: '',
+    type: String(n).toLowerCase().includes('bike') ? 'Motorbike' : String(n).toLowerCase().includes('van') ? 'Van' : 'Truck',
+    capacity: String(n).includes('2T') ? '2,000 kg' : String(n).includes('1T') ? '1,000 kg' : '150 kg',
+    status: 'Available',
+    driverId: ''
+  }));
+  try { localStorage.setItem('sc_vehicles_v2_' + cid, JSON.stringify(records)); } catch (e) {}
+  return records;
+}
+
+function saveLogisticsVehicleRecords(records) {
+  const cid = state.user ? (state.user.companyId || 'default') : 'default';
+  try {
+    localStorage.setItem('sc_vehicles_v2_' + cid, JSON.stringify(records));
+    localStorage.setItem('sc_vehicles_' + cid, JSON.stringify(records.map(v => v.plate ? `${v.name} (${v.plate})` : v.name)));
+  } catch (e) {}
+}
+
+function getLogisticsVehicles() {
+  return getLogisticsVehicleRecords().map(v => v.plate ? `${v.name} (${v.plate})` : v.name);
 }
 
 function addLogisticsVehicle(orderId) {
   const v = (prompt('Add Vehicle (e.g. Truck 02 - 2C-1234):', '') || '').trim();
   if (!v) return;
-  const list = getLogisticsVehicles();
-  if (!list.includes(v)) list.push(v);
-  const cid = state.user ? (state.user.companyId || 'default') : 'default';
-  try { localStorage.setItem('sc_vehicles_' + cid, JSON.stringify(list)); } catch (e) {}
-  openLogisticsModal(orderId);
+  const records = getLogisticsVehicleRecords();
+  if (!records.some(r => r.name.toLowerCase() === v.toLowerCase())) {
+    records.push({
+      id: 'veh_' + Date.now(),
+      name: v,
+      plate: '',
+      type: v.toLowerCase().includes('bike') ? 'Motorbike' : v.toLowerCase().includes('van') ? 'Van' : 'Truck',
+      capacity: '-',
+      status: 'Available',
+      driverId: ''
+    });
+    saveLogisticsVehicleRecords(records);
+  }
+  if (orderId) {
+    openLogisticsModal(orderId);
+  } else {
+    renderCurrentPage();
+    showToast(`Vehicle "${v}" added!`, 'success');
+  }
+}
+
+function addLogisticsVehicleFromPage() {
+  openVehicleControlModal();
+}
+
+function openVehicleControlModal(vehId = '') {
+  const records = getLogisticsVehicleRecords();
+  const existing = vehId ? records.find(v => v.id === vehId) : null;
+  const drivers = state.users || [];
+  openModal(existing ? `Edit Vehicle — ${existing.name}` : 'Add Vehicle', `
+    <form onsubmit="saveVehicleControlForm(event, '${escapeHtml(vehId)}')">
+      <div class="form-group">
+        <label>Vehicle Name</label>
+        <input type="text" id="veh-name" value="${existing ? escapeHtml(existing.name) : ''}" placeholder="e.g. Truck 02 (2T)" required />
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label>Plate Number</label>
+          <input type="text" id="veh-plate" value="${existing ? escapeHtml(existing.plate || '') : ''}" placeholder="e.g. 2C-1234" />
+        </div>
+        <div class="form-group">
+          <label>Type</label>
+          <select id="veh-type">
+            ${['Truck', 'Van', 'Pickup', 'Motorbike'].map(t => `<option ${existing && existing.type === t ? 'selected' : ''}>${t}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label>Max Capacity</label>
+          <input type="text" id="veh-cap" value="${existing ? escapeHtml(existing.capacity || '') : ''}" placeholder="e.g. 2,000 kg" />
+        </div>
+        <div class="form-group">
+          <label>Status</label>
+          <select id="veh-status">
+            ${['Available', 'On Route', 'Maintenance', 'Inactive'].map(s => `<option ${existing && existing.status === s ? 'selected' : ''}>${s}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+      <div class="form-group">
+        <label>Default Assigned Driver</label>
+        <select id="veh-driver">
+          <option value="">-- Unassigned --</option>
+          ${drivers.map(u => `<option value="${u.id}" ${existing && existing.driverId === u.id ? 'selected' : ''}>${escapeHtml(u.name)} (${escapeHtml(u.role)})</option>`).join('')}
+        </select>
+      </div>
+      <button type="submit" class="btn btn-primary btn-full">${existing ? 'Save Vehicle' : '+ Add Vehicle'}</button>
+    </form>
+  `);
+}
+
+function saveVehicleControlForm(e, vehId) {
+  e.preventDefault();
+  const records = getLogisticsVehicleRecords();
+  const payload = {
+    id: vehId || ('veh_' + Date.now()),
+    name: document.getElementById('veh-name').value.trim(),
+    plate: document.getElementById('veh-plate').value.trim(),
+    type: document.getElementById('veh-type').value,
+    capacity: document.getElementById('veh-cap').value.trim() || '-',
+    status: document.getElementById('veh-status').value,
+    driverId: document.getElementById('veh-driver').value
+  };
+  if (vehId) {
+    const idx = records.findIndex(v => v.id === vehId);
+    if (idx >= 0) records[idx] = payload;
+  } else {
+    records.push(payload);
+  }
+  saveLogisticsVehicleRecords(records);
+  closeModal();
+  renderCurrentPage();
+  showToast(vehId ? 'Vehicle updated!' : 'Vehicle added!', 'success');
+}
+
+function deleteVehicleControl(vehId) {
+  if (!confirm('Remove this vehicle from fleet?')) return;
+  const records = getLogisticsVehicleRecords().filter(v => v.id !== vehId);
+  saveLogisticsVehicleRecords(records);
+  renderCurrentPage();
+  showToast('Vehicle removed.', 'info');
+}
+
+function setLogisticsTab(tab) {
+  state.logisticsTab = tab;
+  renderCurrentPage();
+}
+
+function setLogisticsStaffVehicle(userId, vehName) {
+  const records = getLogisticsVehicleRecords();
+  records.forEach(v => {
+    if (v.driverId === userId) v.driverId = '';
+    if ((v.plate ? `${v.name} (${v.plate})` : v.name) === vehName || v.name === vehName) {
+      v.driverId = userId;
+    }
+  });
+  saveLogisticsVehicleRecords(records);
+  renderCurrentPage();
+  showToast('Driver vehicle assignment updated!', 'success');
+}
+
+function renderLogisticsPage() {
+  const tab = state.logisticsTab || 'dispatch';
+  const vehicles = getLogisticsVehicleRecords();
+  const pendingLogistics = (state.saleOrders || []).filter(o => o.stage === 'LogisticsRoute');
+  const activeDeliveries = (state.saleOrders || []).filter(o => o.stage === 'DeliveryStart' || o.stage === 'POD');
+  const dispatched = (state.saleOrders || []).filter(o => ['DeliveryStart', 'POD', 'Completed'].includes(o.stage));
+  const staffList = (state.users || []).filter(u =>
+    u.role === 'Delivery' || u.role === 'Logistics' || u.department === 'Delivery' || u.department === 'Logistics'
+  );
+  const todayStr = getLocalDateStr();
+
+  let tabContent = '';
+  if (tab === 'vehicles') {
+    tabContent = `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-title">🚚 Vehicle Control (${vehicles.length})</div>
+            <div class="muted">Manage fleet vehicles, plates, capacity, status, and assigned drivers</div>
+          </div>
+          <button type="button" class="btn btn-primary btn-sm" onclick="openVehicleControlModal()">+ Add Vehicle</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Vehicle</th><th>Plate</th><th>Type</th><th>Capacity</th><th>Assigned Driver</th><th>Active Loads</th><th>Status</th><th>Action</th></tr>
+            </thead>
+            <tbody>
+              ${vehicles.length === 0 ? '<tr><td colspan="8" class="muted">No vehicles configured.</td></tr>' : vehicles.map(v => {
+                const label = v.plate ? `${v.name} (${v.plate})` : v.name;
+                const loadCount = activeDeliveries.filter(d => String(d.routeInfo || '').includes(v.name)).length;
+                const drv = state.users.find(u => u.id === v.driverId);
+                return `
+                  <tr>
+                    <td><strong>${escapeHtml(v.name)}</strong></td>
+                    <td><code>${escapeHtml(v.plate || '-')}</code></td>
+                    <td>${escapeHtml(v.type || 'Truck')}</td>
+                    <td>${escapeHtml(v.capacity || '-')}</td>
+                    <td>${drv ? `${escapeHtml(drv.name)} (${escapeHtml(drv.role)})` : '<span class="muted">Unassigned</span>'}</td>
+                    <td><span class="badge ${loadCount > 0 ? 'badge-blue' : 'badge-green'}">${loadCount} active</span></td>
+                    <td><span class="badge ${v.status === 'Available' ? 'badge-green' : v.status === 'On Route' ? 'badge-blue' : v.status === 'Maintenance' ? 'badge-yellow' : 'badge-red'}">${escapeHtml(v.status || 'Available')}</span></td>
+                    <td>
+                      <div class="flex" style="gap:6px;">
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="openVehicleControlModal('${v.id}')">✏️ Edit</button>
+                        <button type="button" class="btn btn-danger btn-sm" onclick="deleteVehicleControl('${v.id}')">🗑</button>
+                      </div>
+                    </td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  } else if (tab === 'staff') {
+    const allStaff = staffList.length > 0 ? staffList : (state.users || []);
+    tabContent = `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-title">👷 Staff Control (${allStaff.length})</div>
+            <div class="muted">Monitor Logistics &amp; Driver staff, attendance, assigned vehicles, and active deliveries</div>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Staff</th><th>Role / Dept</th><th>Today Attendance</th><th>Assigned Vehicle</th><th>Active Deliveries</th><th>Action</th></tr>
+            </thead>
+            <tbody>
+              ${allStaff.length === 0 ? '<tr><td colspan="6" class="muted">No logistics or driver staff found.</td></tr>' : allStaff.map(u => {
+                const att = (state.attendance || []).find(a => a.userId === u.id && normalizeAttDate(a.date) === todayStr);
+                const activeCount = activeDeliveries.filter(d => d.driverId === u.id || String(d.driverName || '').trim().toLowerCase() === String(u.name || '').trim().toLowerCase()).length;
+                const assignedVeh = vehicles.find(v => v.driverId === u.id);
+                const assignedLabel = assignedVeh ? (assignedVeh.plate ? `${assignedVeh.name} (${assignedVeh.plate})` : assignedVeh.name) : '';
+                return `
+                  <tr>
+                    <td>
+                      <div class="flex" style="gap:8px;align-items:center;">
+                        <div class="avatar" style="width:30px;height:30px;font-size:12px;">${escapeHtml((u.name || 'U')[0].toUpperCase())}</div>
+                        <div>
+                          <strong>${escapeHtml(u.name)}</strong>
+                          <div class="muted" style="font-size:11px;">${escapeHtml(u.email || '')}</div>
+                        </div>
+                      </div>
+                    </td>
+                    <td>
+                      <span class="badge badge-purple">${escapeHtml(u.role)}</span>
+                      <div class="muted" style="font-size:11.5px;margin-top:2px;">${escapeHtml(u.department || '-')}</div>
+                    </td>
+                    <td>
+                      ${att
+                        ? `<span class="badge ${att.checkOut ? 'badge-blue' : 'badge-green'}">${att.checkOut ? 'Out: ' + formatTimeOnly(att.checkOut) : 'In: ' + formatTimeOnly(att.checkIn)}</span>`
+                        : `<span class="badge badge-yellow">Not Checked In</span>`}
+                    </td>
+                    <td>
+                      <select onchange="setLogisticsStaffVehicle('${u.id}', this.value)" style="padding:5px 8px;border-radius:6px;border:1px solid var(--border);font-size:12.5px;">
+                        <option value="">-- None --</option>
+                        ${vehicles.map(v => {
+                          const lbl = v.plate ? `${v.name} (${v.plate})` : v.name;
+                          return `<option value="${escapeHtml(lbl)}" ${assignedLabel === lbl ? 'selected' : ''}>${escapeHtml(lbl)}</option>`;
+                        }).join('')}
+                      </select>
+                    </td>
+                    <td><span class="badge ${activeCount > 0 ? 'badge-blue' : 'badge-green'}">${activeCount} order${activeCount !== 1 ? 's' : ''}</span></td>
+                    <td>
+                      <button type="button" class="btn btn-secondary btn-sm" onclick="startDirectChatWithUser('${u.id}')">💬 Chat</button>
+                    </td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  } else {
+    tabContent = `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-title">Pending Route &amp; Driver Assignment (${pendingLogistics.length})</div>
+            <div class="muted">Assign vehicle, route, and driver to orders confirmed by Stock Controller</div>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Order No</th><th>Customer</th><th>Items</th><th>Total</th><th>Action</th></tr>
+            </thead>
+            <tbody>
+              ${pendingLogistics.length === 0 ? '<tr><td colspan="5" class="muted">No orders waiting for logistics assignment.</td></tr>' : pendingLogistics.map(o => {
+                let items = [];
+                try { items = JSON.parse(o.itemsJson || '[]'); } catch (e) {}
+                return `
+                  <tr>
+                    <td><strong style="cursor:pointer;color:var(--primary);" onclick="openSaleOrderDetailModal('${o.id}')">${escapeHtml(o.orderNo)}</strong></td>
+                    <td>
+                      <strong>${escapeHtml(o.customerName)}</strong>
+                      <div class="muted" style="font-size:12px;">📞 ${escapeHtml(o.customerPhone)} • 📍 ${escapeHtml(o.customerAddress)}</div>
+                    </td>
+                    <td>${items.map(i => `${escapeHtml(i.name)} × ${i.qty}`).join(', ') || '-'}</td>
+                    <td><strong>${formatMoney(o.totalAmount)}</strong></td>
+                    <td><button type="button" class="btn btn-primary btn-sm" onclick="openLogisticsModal('${o.id}')">🗺 Assign Route &amp; Driver</button></td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-header"><div class="card-title">Dispatched Orders (${dispatched.length})</div></div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Order No</th><th>Customer</th><th>Vehicle &amp; Route</th><th>Driver</th><th>Stage</th></tr>
+            </thead>
+            <tbody>
+              ${dispatched.length === 0 ? '<tr><td colspan="5" class="muted">No dispatched orders yet.</td></tr>' : dispatched.map(o => `
+                <tr>
+                  <td><strong style="cursor:pointer;color:var(--primary);" onclick="openSaleOrderDetailModal('${o.id}')">${escapeHtml(o.orderNo)}</strong></td>
+                  <td>${escapeHtml(o.customerName)}</td>
+                  <td>${escapeHtml(o.routeInfo || '-')}</td>
+                  <td>${escapeHtml(o.driverName || '-')}</td>
+                  <td><span class="badge ${o.stage === 'Completed' ? 'badge-green' : o.stage === 'POD' ? 'badge-purple' : 'badge-blue'}">${escapeHtml(o.stage)}</span></td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  return `
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label">Pending Route &amp; Driver</div>
+        <div class="kpi-value">${pendingLogistics.length}</div>
+        <div class="kpi-sub">Orders ready for dispatch</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Active Deliveries</div>
+        <div class="kpi-value">${activeDeliveries.length}</div>
+        <div class="kpi-sub">In transit / POD</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Fleet Vehicles</div>
+        <div class="kpi-value">${vehicles.length}</div>
+        <div class="kpi-sub">${vehicles.filter(v => v.status === 'Available').length} available</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Logistics &amp; Drivers</div>
+        <div class="kpi-value">${staffList.length}</div>
+        <div class="kpi-sub">Assigned field staff</div>
+      </div>
+    </div>
+
+    <div class="pill-tabs">
+      <button class="pill-tab ${tab === 'dispatch' ? 'active' : ''}" onclick="setLogisticsTab('dispatch')">🗺 Dispatch &amp; Routes (${pendingLogistics.length})</button>
+      <button class="pill-tab ${tab === 'vehicles' ? 'active' : ''}" onclick="setLogisticsTab('vehicles')">🚚 Vehicle Control (${vehicles.length})</button>
+      <button class="pill-tab ${tab === 'staff' ? 'active' : ''}" onclick="setLogisticsTab('staff')">👷 Staff Control (${staffList.length})</button>
+    </div>
+
+    ${tabContent}
+  `;
 }
 
 function openLogisticsModal(orderId) {
@@ -8097,6 +8508,74 @@ function renderDelivery() {
     return true;
   });
 
+  if (!isDriver) {
+    return `
+      <div class="pill-tabs">
+        ${['Active', 'Delivered', 'All'].map(f => `<button class="pill-tab ${filter === f ? 'active' : ''}" onclick="setDriverDeliveryFilter('${f}')">${f}</button>`).join('')}
+      </div>
+      <div class="card">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Order No</th><th>Customer</th><th>Route &amp; Driver</th><th>Items</th><th>Total / Paid</th><th>Stage</th><th>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${orders.length === 0 ? '<tr><td colspan="7" class="muted">No delivery orders in this view.</td></tr>' : orders.map(o => {
+                let items = [];
+                try { items = JSON.parse(o.itemsJson || '[]'); } catch (e) {}
+                const ex = extras[o.id] || {};
+                const paidTotal = Number(ex.paidAmount || 0);
+                const isPaid = paidTotal >= Number(o.totalAmount || 0) && paidTotal > 0;
+                const returnsList = Array.isArray(ex.returns) ? ex.returns : [];
+                return `
+                  <tr>
+                    <td>
+                      <strong style="cursor:pointer;color:var(--primary);" onclick="openSaleOrderDetailModal('${o.id}')">${escapeHtml(o.orderNo)}</strong>
+                      <div class="muted" style="font-size:11.5px;">${formatTime(o.createdAt)}</div>
+                    </td>
+                    <td>
+                      <strong>${escapeHtml(o.customerName)}</strong>
+                      <div class="muted" style="font-size:12px;">📞 ${escapeHtml(o.customerPhone)} • 📍 ${escapeHtml(o.customerAddress)}</div>
+                    </td>
+                    <td>
+                      <strong>${escapeHtml(o.driverName || 'Unassigned')}</strong>
+                      <div class="muted" style="font-size:12px;">${escapeHtml(o.routeInfo || '-')}</div>
+                    </td>
+                    <td style="max-width:220px;">
+                      <div style="font-size:12.5px;">${items.map(i => `${escapeHtml(i.name)} × ${i.qty}`).join(', ') || '-'}</div>
+                      ${returnsList.length > 0 ? `<span class="badge badge-red" style="margin-top:4px;">↩️ ${returnsList.length} Return</span>` : ''}
+                    </td>
+                    <td>
+                      <strong>${formatMoney(o.totalAmount)}</strong>
+                      <div>
+                        ${isPaid ? `<span class="badge badge-green">Paid ${formatMoney(paidTotal)}</span>` : paidTotal > 0 ? `<span class="badge badge-yellow">Paid ${formatMoney(paidTotal)}</span>` : `<span class="muted" style="font-size:11.5px;">Unpaid</span>`}
+                      </div>
+                    </td>
+                    <td><span class="badge ${o.stage === 'Completed' ? 'badge-green' : o.stage === 'POD' ? 'badge-purple' : 'badge-blue'}">${escapeHtml(o.stage)}</span></td>
+                    <td>
+                      <div class="flex" style="gap:6px;flex-wrap:wrap;">
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="openDriverInvoiceModal('${o.id}')">📄 Invoice</button>
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="openDriverReturnModal('${o.id}')">↩️ Return</button>
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="openDriverPayModal('${o.id}')">💵 Pay</button>
+                        ${o.stage === 'DeliveryStart'
+                          ? `<button type="button" class="btn btn-primary btn-sm" onclick="advanceOrderSimple('${o.id}','DeliveryStart','POD','Delivery started')">🚚 Start</button>`
+                          : o.stage === 'POD'
+                            ? `<button type="button" class="btn btn-success btn-sm" onclick="openPodModal('${o.id}')">✍ POD</button>`
+                            : `<span class="badge badge-green">✅ Done</span>`}
+                      </div>
+                    </td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
   return `
     <div style="max-width:560px;margin:0 auto;display:flex;flex-direction:column;gap:12px;">
       <div class="pill-tabs" style="margin-bottom:0;">
@@ -8177,6 +8656,74 @@ function renderDriverPaySummary() {
     }
   });
   const totalBalance = Math.max(0, totalInvoice - totalPaid);
+
+  if (!isDriver) {
+    return `
+      <div class="pill-tabs">
+        ${['Active', 'Delivered', 'All'].map(f => `<button class="pill-tab ${filter === f ? 'active' : ''}" onclick="setDriverDeliveryFilter('${f}')">${f}</button>`).join('')}
+      </div>
+      <div class="card">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Order No</th><th>Customer</th><th>Route &amp; Driver</th><th>Items</th><th>Total / Paid</th><th>Stage</th><th>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${orders.length === 0 ? '<tr><td colspan="7" class="muted">No delivery orders in this view.</td></tr>' : orders.map(o => {
+                let items = [];
+                try { items = JSON.parse(o.itemsJson || '[]'); } catch (e) {}
+                const ex = extras[o.id] || {};
+                const paidTotal = Number(ex.paidAmount || 0);
+                const isPaid = paidTotal >= Number(o.totalAmount || 0) && paidTotal > 0;
+                const returnsList = Array.isArray(ex.returns) ? ex.returns : [];
+                return `
+                  <tr>
+                    <td>
+                      <strong style="cursor:pointer;color:var(--primary);" onclick="openSaleOrderDetailModal('${o.id}')">${escapeHtml(o.orderNo)}</strong>
+                      <div class="muted" style="font-size:11.5px;">${formatTime(o.createdAt)}</div>
+                    </td>
+                    <td>
+                      <strong>${escapeHtml(o.customerName)}</strong>
+                      <div class="muted" style="font-size:12px;">📞 ${escapeHtml(o.customerPhone)} • 📍 ${escapeHtml(o.customerAddress)}</div>
+                    </td>
+                    <td>
+                      <strong>${escapeHtml(o.driverName || 'Unassigned')}</strong>
+                      <div class="muted" style="font-size:12px;">${escapeHtml(o.routeInfo || '-')}</div>
+                    </td>
+                    <td style="max-width:220px;">
+                      <div style="font-size:12.5px;">${items.map(i => `${escapeHtml(i.name)} × ${i.qty}`).join(', ') || '-'}</div>
+                      ${returnsList.length > 0 ? `<span class="badge badge-red" style="margin-top:4px;">↩️ ${returnsList.length} Return</span>` : ''}
+                    </td>
+                    <td>
+                      <strong>${formatMoney(o.totalAmount)}</strong>
+                      <div>
+                        ${isPaid ? `<span class="badge badge-green">Paid ${formatMoney(paidTotal)}</span>` : paidTotal > 0 ? `<span class="badge badge-yellow">Paid ${formatMoney(paidTotal)}</span>` : `<span class="muted" style="font-size:11.5px;">Unpaid</span>`}
+                      </div>
+                    </td>
+                    <td><span class="badge ${o.stage === 'Completed' ? 'badge-green' : o.stage === 'POD' ? 'badge-purple' : 'badge-blue'}">${escapeHtml(o.stage)}</span></td>
+                    <td>
+                      <div class="flex" style="gap:6px;flex-wrap:wrap;">
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="openDriverInvoiceModal('${o.id}')">📄 Invoice</button>
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="openDriverReturnModal('${o.id}')">↩️ Return</button>
+                        <button type="button" class="btn btn-secondary btn-sm" onclick="openDriverPayModal('${o.id}')">💵 Pay</button>
+                        ${o.stage === 'DeliveryStart'
+                          ? `<button type="button" class="btn btn-primary btn-sm" onclick="advanceOrderSimple('${o.id}','DeliveryStart','POD','Delivery started')">🚚 Start</button>`
+                          : o.stage === 'POD'
+                            ? `<button type="button" class="btn btn-success btn-sm" onclick="openPodModal('${o.id}')">✍ POD</button>`
+                            : `<span class="badge badge-green">✅ Done</span>`}
+                      </div>
+                    </td>
+                  </tr>
+                `;
+              }).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
 
   return `
     <div style="max-width:560px;margin:0 auto;display:flex;flex-direction:column;gap:12px;">
