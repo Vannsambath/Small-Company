@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.94.0';
-const APP_UPDATED_AT = '2026-12-29 13:53';
+const APP_VERSION = 'v1.95.0';
+const APP_UPDATED_AT = '2026-12-29 14:04';
 
 const IMAGE_UPLOAD_MAX_DIM = 1200;
 const IMAGE_UPLOAD_QUALITY = 0.82;
@@ -4809,6 +4809,7 @@ function openApprovalDetailModal(approvalId) {
     commentItemsHtml.push(`<div style="padding:8px 12px;border-radius:10px;background:#eff6ff;border:1px solid #bfdbfe;color:#0f172a;font-size:13px;font-weight:500;"><div>${highlightMentionsHtml(textPart)}</div>${fileHtml}</div>`);
   });
 
+  const aprParts = parseApprovalDescriptionParts(a.description, true);
   window._aprCommentPendingFile = null;
   openModal(`${a.type} — ${a.title}`, `
     <div style="display:flex;flex-direction:column;gap:14px;">
@@ -4825,11 +4826,16 @@ function openApprovalDetailModal(approvalId) {
         </div>
       </div>
 
-      <div>
-        <div style="font-size:12px;font-weight:700;color:#0f172a;margin-bottom:6px;">Details &amp; Attachments</div>
-        <div style="background:var(--surface-alt);padding:12px;border-radius:10px;border:1px solid var(--border);">
-          ${renderApprovalDescription(a.description, true)}
+      <div style="border:1px solid var(--border);border-radius:12px;padding:12px;background:#fff;">
+        <div style="font-size:12.5px;font-weight:700;color:#0f172a;margin-bottom:8px;">📝 Details</div>
+        <div style="background:var(--surface-alt);padding:10px 12px;border-radius:10px;border:1px solid var(--border);color:#000000;">
+          ${aprParts.textHtml}
         </div>
+      </div>
+
+      <div style="border:1px solid var(--border);border-radius:12px;padding:12px;background:#fff;">
+        <div style="font-size:12.5px;font-weight:700;color:#0f172a;margin-bottom:8px;">📎 Attachments (${aprParts.fileCount})</div>
+        ${aprParts.attachmentsHtml || '<div class="muted" style="font-size:12.5px;">No attachments.</div>'}
       </div>
 
       <div style="border:1px solid var(--border);border-radius:12px;padding:12px;background:#fff;">
@@ -4937,7 +4943,7 @@ async function postApprovalComment(e, approvalId) {
   }
 }
 
-function renderApprovalDescription(rawDesc, blackText = false) {
+function parseApprovalDescriptionParts(rawDesc, blackText = false) {
   const raw = String(rawDesc || '');
   const marker = '\n__APR_FILES__:';
   const idx = raw.indexOf(marker);
@@ -4960,16 +4966,22 @@ function renderApprovalDescription(rawDesc, blackText = false) {
     }
   });
   const imagesGridHtml = thumbImages.length > 0 ? `
-    <div style="display:grid;grid-template-columns:repeat(5, minmax(0, 1fr));gap:10px;width:100%;margin-top:10px;">
+    <div style="display:grid;grid-template-columns:repeat(5, minmax(0, 1fr));gap:10px;width:100%;">
       ${thumbImages.map(f => `<img src="${escapeHtml(f.url)}" onclick="openMediaFullModal('image','${escapeHtml(f.url)}')" title="${escapeHtml(f.name)}" style="width:100%;aspect-ratio:1/1;object-fit:cover;border-radius:10px;border:1px solid var(--border);cursor:pointer;display:block;" />`).join('')}
     </div>
   ` : '';
   const filesRowHtml = filePills.length > 0 ? `
-    <div class="flex" style="gap:8px;flex-wrap:wrap;margin-top:10px;">
+    <div class="flex" style="gap:8px;flex-wrap:wrap;${imagesGridHtml ? 'margin-top:10px;' : ''}">
       ${filePills.join('')}
     </div>
   ` : '';
-  return `<div style="white-space:pre-line;color:${blackText ? '#0f172a' : 'var(--muted)'};font-size:13.5px;line-height:1.5;">${highlighted}</div>${imagesGridHtml}${filesRowHtml}`;
+  const textHtml = `<div style="white-space:pre-line;color:${blackText ? '#000000' : 'var(--muted)'};font-size:13.5px;line-height:1.5;">${highlighted || '<span style="color:#64748b;">No details</span>'}</div>`;
+  return { textHtml, attachmentsHtml: `${imagesGridHtml}${filesRowHtml}`, fileCount: files.length };
+}
+
+function renderApprovalDescription(rawDesc, blackText = false) {
+  const parts = parseApprovalDescriptionParts(rawDesc, blackText);
+  return `${parts.textHtml}${parts.attachmentsHtml ? `<div style="margin-top:10px;">${parts.attachmentsHtml}</div>` : ''}`;
 }
 
 function onNewApprovalTemplateChange() {
