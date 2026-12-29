@@ -284,6 +284,10 @@ function createStaffAccount(data) {
   const users = getSheetRows(SHEETS.USERS);
   const existing = users.find(function(u) { return String(u.email || '').toLowerCase() === email; });
   if (existing) {
+    if (String(existing.passwordHash || '') === password) {
+      existing.passwordHash = hashPassword(password);
+      updateRowObj(SHEETS.USERS, existing._row, existing);
+    }
     const safeEx = Object.assign({}, existing);
     delete safeEx.passwordHash;
     delete safeEx._row;
@@ -293,7 +297,7 @@ function createStaffAccount(data) {
   const userObj = {
     id: genId('usr'),
     email: email,
-    passwordHash: password,
+    passwordHash: hashPassword(password),
     name: name,
     companyId: data.companyId,
     role: data.role || 'Staff',
@@ -434,10 +438,13 @@ function authLogin(data) {
   const users = getSheetRows(SHEETS.USERS);
   const hash = hashPassword(password);
   const user = users.find(function(u) {
-    return String(u.email).toLowerCase() === email && u.passwordHash === hash;
+    return String(u.email).toLowerCase() === email && (u.passwordHash === hash || String(u.passwordHash) === password);
   });
   if (!user) {
     return { ok: false, error: 'Invalid Gmail or password.' };
+  }
+  if (user.passwordHash !== hash) {
+    user.passwordHash = hash;
   }
   const sessionToken = data.sessionToken || genId('ses');
   user.activeSessionToken = sessionToken;
