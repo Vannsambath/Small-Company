@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.121.0';
-const APP_UPDATED_AT = '2026-12-29 16:51';
+const APP_VERSION = 'v1.128.0';
+const APP_UPDATED_AT = '2026-12-29 21:59';
 
 function canStartSaleOrder() {
   const r = String(state.user?.role || '').trim().toLowerCase();
@@ -1591,7 +1591,7 @@ function renderCurrentPage() {
     case 'sale-orders': container.innerHTML = renderSaleOrders(); break;
     case 'products': container.innerHTML = renderProducts(); break;
     case 'stock': container.innerHTML = renderStockController(); break;
-    case 'logistics': container.innerHTML = renderLogisticsPage(); break;
+    case 'logistics': container.innerHTML = renderLogisticsPage(); setTimeout(initLogisticsMap, 20); break;
     case 'delivery': container.innerHTML = renderDelivery(); break;
     case 'driver-pay': container.innerHTML = renderDriverPaySummary(); break;
     case 'warehouses': container.innerHTML = renderWarehousesPage(); break;
@@ -8169,6 +8169,284 @@ function setLogisticsStaffVehicle(userId, vehName) {
   showToast('Driver vehicle assignment updated!', 'success');
 }
 
+function resolveOrderLatLng(o, idx = 0) {
+  const customers = getCustomersList();
+  const c = customers.find(x =>
+    (o.customerPhone && String(x.phone || '').trim() === String(o.customerPhone || '').trim()) ||
+    (o.customerName && String(x.name || '').trim().toLowerCase() === String(o.customerName || '').trim().toLowerCase())
+  );
+  const parseCoords = (txt) => {
+    const m = String(txt || '').match(/(-?\d{1,3}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)/);
+    return m ? [parseFloat(m[1]), parseFloat(m[2])] : null;
+  };
+  if (c) {
+    const fromGps = parseCoords(c.gps);
+    if (fromGps) return { lat: fromGps[0], lng: fromGps[1], exact: true };
+    const fromAddr = parseCoords(c.address);
+    if (fromAddr) return { lat: fromAddr[0], lng: fromAddr[1], exact: true };
+  }
+  const fromOrdAddr = parseCoords(o.customerAddress);
+  if (fromOrdAddr) return { lat: fromOrdAddr[0], lng: fromOrdAddr[1], exact: true };
+  const cfg = typeof getAttendanceCfg === 'function' ? getAttendanceCfg() : null;
+  const baseLat = cfg && cfg.zoneLat ? Number(cfg.zoneLat) : 11.556374;
+  const baseLng = cfg && cfg.zoneLng ? Number(cfg.zoneLng) : 104.928209;
+  const angle = (idx * 1.35) % (Math.PI * 2);
+  const dist = 0.012 + (idx % 4) * 0.006;
+  return { lat: +(baseLat + Math.sin(angle) * dist).toFixed(6), lng: +(baseLng + Math.cos(angle) * dist).toFixed(6), exact: false };
+}
+
+function toggleLogisticsRouteOrder(orderId) {
+  if (!Array.isArray(window._logisticsRouteOrderIds)) window._logisticsRouteOrderIds = [];
+  const idx = window._logisticsRouteOrderIds.indexOf(orderId);
+  if (idx >= 0) {
+    window._logisticsRouteOrderIds.splice(idx, 1);
+  } else {
+    window._logisticsRouteOrderIds.push(orderId);
+  }
+  renderCurrentPage();
+}
+
+function clearLogisticsRouteSelection() {
+  window._logisticsRouteOrderIds = [];
+  renderCurrentPage();
+}
+
+function switchLogisticsBasemap(key) {
+  window._logisticsBasemap = key;
+  initLogisticsMap();
+}
+
+function initLogisticsMap() {
+  const el = document.getElementById('logistics-assign-map');
+  if (!el) return;
+  if (typeof window.L === 'undefined') {
+    el.innerHTML = '<div style="display:grid;place-items:center;height:100%;padding:20px;text-align:center;color:#64748b;font-size:13px;">Map requires internet connection (Leaflet CDN).</div>';
+    return;
+  }
+  if (window._logisticsLeafletMap) {
+    try { window._logisticsLeafletMap.remove(); } catch (e) {}
+    window._logisticsLeafletMap = null;
+  }
+  const cfg = typeof getAttendanceCfg === 'function' ? getAttendanceCfg() : null;
+  const whLat = cfg && cfg.zoneLat ? Number(cfg.zoneLat) : 11.556374;
+  const whLng = cfg && cfg.zoneLng ? Number(cfg.zoneLng) : 104.928209;
+  const basemapKey = window._logisticsBasemap || 'google_streets';
+  const savedView = window._logisticsMapView;
+  const initCenter = savedView ? [savedView.lat, savedView.lng] : [whLat, whLng];
+  const initZoom = savedView ? savedView.zoom : 12;
+
+  const map = L.map('logistics-assign-map', { zoomControl: true }).setView(initCenter, initZoom);
+  window._logisticsLeafletMap = map;
+  map.on('moveend zoomend', () => {
+    const c = map.getCenter();
+    window._logisticsMapView = { lat: c.lat, lng: c.lng, zoom: map.getZoom() };
+  });
+
+  const layers = {
+    google_streets: L.tileLayer('https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}', { maxZoom: 20, attribution: '&copy; Google Maps' }),
+    google_hybrid: L.tileLayer('https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', { maxZoom: 20, attribution: '&copy; Google Maps' })
+  };
+  (layers[basemapKey] || layers.google_streets).addTo(map);
+
+  const whIcon = L.divIcon({
+    className: 'custom-wh-pin',
+    html: '<div style="background:#0f172a;color:#fff;padding:4px 8px;border-radius:8px;font-size:11px;font-weight:700;white-space:nowrap;border:2px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,0.3);">🏭 Warehouse</div>',
+    iconSize: [90, 26],
+    iconAnchor: [45, 13]
+  });
+  L.marker([whLat, whLng], { icon: whIcon }).addTo(map).bindPopup('<strong>Warehouse / Origin</strong>');
+
+  const pending = (state.saleOrders || []).filter(o => o.stage === 'LogisticsRoute');
+  const selectedIds = Array.isArray(window._logisticsRouteOrderIds) ? window._logisticsRouteOrderIds : [];
+  const boundsPts = [[whLat, whLng]];
+  const routePts = [[whLat, whLng]];
+  const coordMap = {};
+
+  pending.forEach((o, i) => {
+    const pos = resolveOrderLatLng(o, i);
+    coordMap[o.id] = pos;
+    boundsPts.push([pos.lat, pos.lng]);
+    const stopIdx = selectedIds.indexOf(o.id);
+    const isSel = stopIdx >= 0;
+    const bg = isSel ? '#2563eb' : '#ef4444';
+    const label = isSel ? `${stopIdx + 1}` : '•';
+    const icon = L.divIcon({
+      className: 'custom-ord-pin',
+      html: `<div style="width:28px;height:28px;border-radius:50%;background:${bg};color:#fff;font-weight:800;font-size:12px;display:flex;align-items:center;justify-content:center;border:2px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,0.3);cursor:pointer;">${label}</div>`,
+      iconSize: [28, 28],
+      iconAnchor: [14, 14]
+    });
+    const m = L.marker([pos.lat, pos.lng], { icon }).addTo(map);
+    m.bindTooltip(`${escapeHtml(o.orderNo)} • ${escapeHtml(o.customerName)} (${formatMoney(o.totalAmount)})`, { direction: 'top' });
+    m.on('click', () => toggleLogisticsRouteOrder(o.id));
+  });
+
+  selectedIds.forEach(id => {
+    if (coordMap[id]) routePts.push([coordMap[id].lat, coordMap[id].lng]);
+  });
+  if (routePts.length > 1) {
+    L.polyline(routePts, { color: '#2563eb', weight: 4, opacity: 0.85, dashArray: '8, 6' }).addTo(map);
+  }
+  if (!savedView && boundsPts.length > 1) {
+    map.fitBounds(L.latLngBounds(boundsPts), { padding: [40, 40], maxZoom: 14 });
+  }
+}
+
+function getLogisticsDraftRoutes() {
+  const cid = state.user ? (state.user.companyId || 'default') : 'default';
+  try {
+    const raw = localStorage.getItem('sc_logistics_drafts_' + cid);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch (e) {}
+  return [];
+}
+
+function saveLogisticsDraftRoutes(list) {
+  const cid = state.user ? (state.user.companyId || 'default') : 'default';
+  try { localStorage.setItem('sc_logistics_drafts_' + cid, JSON.stringify(list)); } catch (e) {}
+}
+
+function saveCurrentLogisticsDraftRoute() {
+  const selectedIds = Array.isArray(window._logisticsRouteOrderIds) ? window._logisticsRouteOrderIds.filter(Boolean) : [];
+  if (selectedIds.length === 0) {
+    return showToast('Click order pins on the map (or checkboxes) to select stops for the draft.', 'error');
+  }
+  const vehicle = document.getElementById('lmap-vehicle')?.value || '';
+  const driverId = document.getElementById('lmap-driver')?.value || '';
+  const routeZone = document.getElementById('lmap-route')?.value.trim() || 'Draft Route';
+  const driver = state.users.find(u => u.id === driverId);
+  const drafts = getLogisticsDraftRoutes();
+  const editId = window._editingLogisticsDraftId;
+  const draftObj = {
+    id: editId || ('drf_' + Date.now()),
+    routeZone,
+    vehicle,
+    driverId,
+    driverName: driver ? driver.name : '',
+    orderIds: [...selectedIds],
+    updatedAt: new Date().toISOString()
+  };
+  if (editId) {
+    const idx = drafts.findIndex(d => d.id === editId);
+    if (idx >= 0) drafts[idx] = draftObj;
+    else drafts.unshift(draftObj);
+  } else {
+    drafts.unshift(draftObj);
+  }
+  saveLogisticsDraftRoutes(drafts);
+  window._editingLogisticsDraftId = null;
+  window._logisticsRouteOrderIds = [];
+  renderCurrentPage();
+  showToast(`Saved draft route "${routeZone}" (${selectedIds.length} stops)!`, 'success');
+}
+
+function loadLogisticsDraftRoute(draftId) {
+  const drafts = getLogisticsDraftRoutes();
+  const d = drafts.find(x => x.id === draftId);
+  if (!d) return;
+  window._editingLogisticsDraftId = d.id;
+  window._logisticsRouteOrderIds = Array.isArray(d.orderIds) ? [...d.orderIds] : [];
+  window._logisticsDraftForm = { vehicle: d.vehicle || '', driverId: d.driverId || '', routeZone: d.routeZone || 'Route A' };
+  renderCurrentPage();
+  showToast(`Loaded draft "${d.routeZone}" onto map for editing.`, 'info');
+}
+
+function deleteLogisticsDraftRoute(draftId) {
+  const drafts = getLogisticsDraftRoutes().filter(d => d.id !== draftId);
+  saveLogisticsDraftRoutes(drafts);
+  if (window._editingLogisticsDraftId === draftId) window._editingLogisticsDraftId = null;
+  renderCurrentPage();
+  showToast('Draft route deleted.', 'info');
+}
+
+async function submitLogisticsDraftRoute(draftId) {
+  const drafts = getLogisticsDraftRoutes();
+  const d = drafts.find(x => x.id === draftId);
+  if (!d) return;
+  window._logisticsRouteOrderIds = Array.isArray(d.orderIds) ? [...d.orderIds] : [];
+  window._editingLogisticsDraftId = d.id;
+  await assignLogisticsMapRoute({
+    orderIds: d.orderIds,
+    vehicle: d.vehicle,
+    driverId: d.driverId,
+    routeZone: d.routeZone,
+    draftId: d.id
+  });
+}
+
+async function returnOrderToLogisticsRoute(orderId) {
+  const o = state.saleOrders.find(x => x.id === orderId);
+  if (!o) return;
+  const res = await apiRequest('advanceSaleOrder', {
+    orderId,
+    completedStage: o.stage,
+    nextStage: 'LogisticsRoute',
+    note: 'Returned to Logistics Map Route for route update',
+    actorName: state.user.name
+  });
+  if (res && res.ok) {
+    await completeOrderStageTasks(orderId, o.stage);
+    o.stage = 'LogisticsRoute';
+    await createSaleOrderStageTask(o, 'LogisticsRoute');
+    if (!Array.isArray(window._logisticsRouteOrderIds)) window._logisticsRouteOrderIds = [];
+    if (!window._logisticsRouteOrderIds.includes(orderId)) window._logisticsRouteOrderIds.push(orderId);
+    await syncFromBackend(false);
+    showToast(`Order ${o.orderNo} returned to Map Route for update!`, 'success');
+  }
+}
+
+async function assignLogisticsMapRoute(override = null) {
+  const selectedIds = Array.isArray(override?.orderIds)
+    ? override.orderIds.filter(Boolean)
+    : (Array.isArray(window._logisticsRouteOrderIds) ? window._logisticsRouteOrderIds.filter(Boolean) : []);
+  if (selectedIds.length === 0) {
+    return showToast('Click order pins on the map (or checkboxes) to select stops first.', 'error');
+  }
+  const vehicle = override?.vehicle || document.getElementById('lmap-vehicle')?.value || '';
+  const driverId = override?.driverId || document.getElementById('lmap-driver')?.value || '';
+  const routeZone = override?.routeZone || document.getElementById('lmap-route')?.value.trim() || 'Assigned Map Route';
+  const driver = state.users.find(u => u.id === driverId);
+  if (!vehicle || !driver) {
+    return showToast('Please select both Vehicle and Driver.', 'error');
+  }
+  const routeInfo = `${vehicle} • ${routeZone} (${selectedIds.length} stops)`;
+  for (let i = 0; i < selectedIds.length; i++) {
+    const orderId = selectedIds[i];
+    const res = await apiRequest('advanceSaleOrder', {
+      orderId,
+      completedStage: 'LogisticsRoute',
+      nextStage: 'DeliveryStart',
+      driverId: driver.id,
+      driverName: driver.name,
+      routeInfo: `${routeInfo} [Stop #${i + 1}]`,
+      note: `Map route assigned: ${routeInfo} [Stop #${i + 1}] → Driver: ${driver.name}`,
+      actorName: state.user.name
+    });
+    if (res && res.ok) {
+      await completeOrderStageTasks(orderId, 'LogisticsRoute');
+      const ord = state.saleOrders.find(x => x.id === orderId) || res.order;
+      if (ord) {
+        ord.driverId = driver.id;
+        ord.driverName = driver.name;
+        ord.routeInfo = `${routeInfo} [Stop #${i + 1}]`;
+        await createSaleOrderStageTask(ord, 'DeliveryStart');
+      }
+    }
+  }
+  const usedDraftId = override?.draftId || window._editingLogisticsDraftId;
+  if (usedDraftId) {
+    saveLogisticsDraftRoutes(getLogisticsDraftRoutes().filter(d => d.id !== usedDraftId));
+    window._editingLogisticsDraftId = null;
+  }
+  window._logisticsRouteOrderIds = [];
+  window._logisticsDraftForm = null;
+  await syncFromBackend(false);
+  showToast(`Submitted ${selectedIds.length} order(s) for delivery to ${driver.name}!`, 'success');
+}
+
 function renderLogisticsPage() {
   const tab = state.logisticsTab || 'dispatch';
   const vehicles = getLogisticsVehicleRecords();
@@ -8287,7 +8565,112 @@ function renderLogisticsPage() {
       </div>
     `;
   } else {
+    const selectedIds = Array.isArray(window._logisticsRouteOrderIds) ? window._logisticsRouteOrderIds : [];
+    const basemapKey = window._logisticsBasemap || 'google_streets';
+    const vehOptions = getLogisticsVehicles();
+    const driversList = [...(state.users || [])].sort((a, b) => {
+      const aDrv = (a.role === 'Delivery' || a.department === 'Delivery') ? 0 : 1;
+      const bDrv = (b.role === 'Delivery' || b.department === 'Delivery') ? 0 : 1;
+      return aDrv - bDrv;
+    });
+    const cfg = typeof getAttendanceCfg === 'function' ? getAttendanceCfg() : null;
+    const whLat = cfg && cfg.zoneLat ? Number(cfg.zoneLat) : 11.556374;
+    const whLng = cfg && cfg.zoneLng ? Number(cfg.zoneLng) : 104.928209;
+    const drafts = getLogisticsDraftRoutes();
+    const df = window._logisticsDraftForm || {};
+    const selectedStops = selectedIds.map(id => pendingLogistics.find(o => o.id === id)).filter(Boolean);
+    const gmapsUrl = selectedStops.length > 0
+      ? `https://www.google.com/maps/dir/${whLat},${whLng}/` + selectedStops.map((o, i) => {
+          const p = resolveOrderLatLng(o, i);
+          return `${p.lat},${p.lng}`;
+        }).join('/')
+      : '';
+
     tabContent = `
+      <div class="card">
+        <div class="card-header" style="flex-wrap:wrap;gap:8px;">
+          <div>
+            <div class="card-title">🗺 Map Route Assignment</div>
+            <div class="muted">Click red order pins to draft a multi-order route, save as Draft, or Submit for Delivery</div>
+          </div>
+          <div class="flex" style="gap:6px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-sm ${basemapKey === 'google_streets' ? 'btn-primary' : 'btn-secondary'}" onclick="switchLogisticsBasemap('google_streets')">Google Map</button>
+            <button type="button" class="btn btn-sm ${basemapKey === 'google_hybrid' ? 'btn-primary' : 'btn-secondary'}" onclick="switchLogisticsBasemap('google_hybrid')">Satellite</button>
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:minmax(0,1.6fr) minmax(260px,1fr);gap:14px;align-items:start;">
+          <div id="logistics-assign-map" style="height:340px;border-radius:12px;border:1px solid var(--border);overflow:hidden;background:#e2e8f0;z-index:1;"></div>
+          <div style="display:flex;flex-direction:column;gap:10px;background:var(--surface-alt);padding:12px;border-radius:12px;border:1px solid var(--border);">
+            <div class="flex-between">
+              <strong style="font-size:13.5px;">Route Stops (${selectedStops.length})</strong>
+              ${selectedStops.length > 0 ? `<button type="button" class="link-btn" onclick="clearLogisticsRouteSelection()" style="color:#dc2626;">Clear</button>` : ''}
+            </div>
+            <div style="max-height:115px;overflow-y:auto;display:flex;flex-direction:column;gap:4px;">
+              ${selectedStops.length === 0
+                ? '<div class="muted" style="font-size:12px;">No stops selected. Click pins on the map to add stops in order.</div>'
+                : selectedStops.map((o, i) => `
+                    <div class="flex-between" style="background:#fff;padding:5px 8px;border-radius:8px;border:1px solid var(--border);font-size:12px;">
+                      <span><strong style="color:#2563eb;">#${i + 1}</strong> ${escapeHtml(o.orderNo)} — ${escapeHtml(o.customerName)}</span>
+                      <button type="button" onclick="toggleLogisticsRouteOrder('${o.id}')" style="border:none;background:transparent;color:#dc2626;cursor:pointer;font-weight:700;">×</button>
+                    </div>
+                  `).join('')}
+            </div>
+            <div class="form-group" style="margin-bottom:0;">
+              <label style="font-size:12px;">Vehicle</label>
+              <select id="lmap-vehicle">${vehOptions.map(v => `<option value="${escapeHtml(v)}" ${df.vehicle === v ? 'selected' : ''}>${escapeHtml(v)}</option>`).join('')}</select>
+            </div>
+            <div class="form-group" style="margin-bottom:0;">
+              <label style="font-size:12px;">Driver Person</label>
+              <select id="lmap-driver">${driversList.map(u => `<option value="${u.id}" ${df.driverId === u.id ? 'selected' : ''}>${escapeHtml(u.name)} (${escapeHtml(u.role)})</option>`).join('')}</select>
+            </div>
+            <div class="form-group" style="margin-bottom:0;">
+              <label style="font-size:12px;">Route Name / Zone</label>
+              <input type="text" id="lmap-route" placeholder="e.g. Route A — Phnom Penh" value="${escapeHtml(df.routeZone || 'Route A')}" />
+            </div>
+            <div class="flex" style="gap:6px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-secondary btn-sm" style="flex:1;" onclick="saveCurrentLogisticsDraftRoute()">💾 Save Draft</button>
+              <button type="button" class="btn btn-primary btn-sm" style="flex:1;" onclick="assignLogisticsMapRoute()">🚚 Submit Delivery (${selectedStops.length})</button>
+              ${gmapsUrl ? `<a href="${escapeHtml(gmapsUrl)}" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">↗ Map</a>` : ''}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      ${drafts.length > 0 ? `
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <div class="card-title">📝 Draft Routes (${drafts.length})</div>
+            <div class="muted">Saved draft routes not yet submitted for delivery — load onto map to update or submit when ready</div>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr><th>Route Name</th><th>Stops</th><th>Vehicle</th><th>Driver</th><th>Action</th></tr>
+            </thead>
+            <tbody>
+              ${drafts.map(d => `
+                <tr>
+                  <td><strong>${escapeHtml(d.routeZone)}</strong></td>
+                  <td><span class="badge badge-blue">${(d.orderIds || []).length} order(s)</span></td>
+                  <td>${escapeHtml(d.vehicle || '-')}</td>
+                  <td>${escapeHtml(d.driverName || '-')}</td>
+                  <td>
+                    <div class="flex" style="gap:6px;flex-wrap:wrap;">
+                      <button type="button" class="btn btn-secondary btn-sm" onclick="loadLogisticsDraftRoute('${d.id}')">🗺 Edit on Map</button>
+                      <button type="button" class="btn btn-primary btn-sm" onclick="submitLogisticsDraftRoute('${d.id}')">🚚 Submit Delivery</button>
+                      <button type="button" class="btn btn-danger btn-sm" onclick="deleteLogisticsDraftRoute('${d.id}')">🗑</button>
+                    </div>
+                  </td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+      ` : ''}
+
       <div class="card">
         <div class="card-header">
           <div>
@@ -8298,14 +8681,19 @@ function renderLogisticsPage() {
         <div class="table-wrap">
           <table>
             <thead>
-              <tr><th>Order No</th><th>Customer</th><th>Items</th><th>Total</th><th>Action</th></tr>
+              <tr><th style="width:36px;">Route</th><th>Order No</th><th>Customer</th><th>Items</th><th>Total</th><th>Action</th></tr>
             </thead>
             <tbody>
-              ${pendingLogistics.length === 0 ? '<tr><td colspan="5" class="muted">No orders waiting for logistics assignment.</td></tr>' : pendingLogistics.map(o => {
+              ${pendingLogistics.length === 0 ? '<tr><td colspan="6" class="muted">No orders waiting for logistics assignment.</td></tr>' : pendingLogistics.map(o => {
                 let items = [];
                 try { items = JSON.parse(o.itemsJson || '[]'); } catch (e) {}
+                const stopIdx = selectedIds.indexOf(o.id);
                 return `
                   <tr>
+                    <td>
+                      <input type="checkbox" ${stopIdx >= 0 ? 'checked' : ''} onchange="toggleLogisticsRouteOrder('${o.id}')" title="Add/remove from map route" />
+                      ${stopIdx >= 0 ? `<span class="badge badge-blue" style="font-size:10.5px;padding:1px 5px;">#${stopIdx + 1}</span>` : ''}
+                    </td>
                     <td><strong style="cursor:pointer;color:var(--primary);" onclick="openSaleOrderDetailModal('${o.id}')">${escapeHtml(o.orderNo)}</strong></td>
                     <td>
                       <strong>${escapeHtml(o.customerName)}</strong>
@@ -8327,16 +8715,21 @@ function renderLogisticsPage() {
         <div class="table-wrap">
           <table>
             <thead>
-              <tr><th>Order No</th><th>Customer</th><th>Vehicle &amp; Route</th><th>Driver</th><th>Stage</th></tr>
+              <tr><th>Order No</th><th>Customer</th><th>Vehicle &amp; Route</th><th>Driver</th><th>Stage</th><th>Action</th></tr>
             </thead>
             <tbody>
-              ${dispatched.length === 0 ? '<tr><td colspan="5" class="muted">No dispatched orders yet.</td></tr>' : dispatched.map(o => `
+              ${dispatched.length === 0 ? '<tr><td colspan="6" class="muted">No dispatched orders yet.</td></tr>' : dispatched.map(o => `
                 <tr>
                   <td><strong style="cursor:pointer;color:var(--primary);" onclick="openSaleOrderDetailModal('${o.id}')">${escapeHtml(o.orderNo)}</strong></td>
                   <td>${escapeHtml(o.customerName)}</td>
                   <td>${escapeHtml(o.routeInfo || '-')}</td>
                   <td>${escapeHtml(o.driverName || '-')}</td>
                   <td><span class="badge ${o.stage === 'Completed' ? 'badge-green' : o.stage === 'POD' ? 'badge-purple' : 'badge-blue'}">${escapeHtml(o.stage)}</span></td>
+                  <td>
+                    ${o.stage !== 'Completed'
+                      ? `<button type="button" class="btn btn-secondary btn-sm" onclick="returnOrderToLogisticsRoute('${o.id}')">↩️ Return to Map Route</button>`
+                      : `<span class="muted" style="font-size:12px;">Completed</span>`}
+                  </td>
                 </tr>
               `).join('')}
             </tbody>
@@ -8347,36 +8740,22 @@ function renderLogisticsPage() {
   }
 
   return `
-    <div class="kpi-grid">
-      <div class="kpi-card">
-        <div class="kpi-label">Pending Route &amp; Driver</div>
-        <div class="kpi-value">${pendingLogistics.length}</div>
-        <div class="kpi-sub">Orders ready for dispatch</div>
+    <div class="settings-layout">
+      <div class="card settings-menu">
+        <button type="button" class="settings-menu-btn ${tab === 'dispatch' ? 'active' : ''}" onclick="setLogisticsTab('dispatch')">
+          <span>🗺</span><span>Dispatch &amp; Routes (${pendingLogistics.length})</span>
+        </button>
+        <button type="button" class="settings-menu-btn ${tab === 'vehicles' ? 'active' : ''}" onclick="setLogisticsTab('vehicles')">
+          <span>🚚</span><span>Vehicle Control (${vehicles.length})</span>
+        </button>
+        <button type="button" class="settings-menu-btn ${tab === 'staff' ? 'active' : ''}" onclick="setLogisticsTab('staff')">
+          <span>👷</span><span>Staff Control (${staffList.length})</span>
+        </button>
       </div>
-      <div class="kpi-card">
-        <div class="kpi-label">Active Deliveries</div>
-        <div class="kpi-value">${activeDeliveries.length}</div>
-        <div class="kpi-sub">In transit / POD</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-label">Fleet Vehicles</div>
-        <div class="kpi-value">${vehicles.length}</div>
-        <div class="kpi-sub">${vehicles.filter(v => v.status === 'Available').length} available</div>
-      </div>
-      <div class="kpi-card">
-        <div class="kpi-label">Logistics &amp; Drivers</div>
-        <div class="kpi-value">${staffList.length}</div>
-        <div class="kpi-sub">Assigned field staff</div>
+      <div>
+        ${tabContent}
       </div>
     </div>
-
-    <div class="pill-tabs">
-      <button class="pill-tab ${tab === 'dispatch' ? 'active' : ''}" onclick="setLogisticsTab('dispatch')">🗺 Dispatch &amp; Routes (${pendingLogistics.length})</button>
-      <button class="pill-tab ${tab === 'vehicles' ? 'active' : ''}" onclick="setLogisticsTab('vehicles')">🚚 Vehicle Control (${vehicles.length})</button>
-      <button class="pill-tab ${tab === 'staff' ? 'active' : ''}" onclick="setLogisticsTab('staff')">👷 Staff Control (${staffList.length})</button>
-    </div>
-
-    ${tabContent}
   `;
 }
 
@@ -8558,7 +8937,6 @@ function renderDelivery() {
                       <div class="flex" style="gap:6px;flex-wrap:wrap;">
                         <button type="button" class="btn btn-secondary btn-sm" onclick="openDriverInvoiceModal('${o.id}')">📄 Invoice</button>
                         <button type="button" class="btn btn-secondary btn-sm" onclick="openDriverReturnModal('${o.id}')">↩️ Return</button>
-                        <button type="button" class="btn btn-secondary btn-sm" onclick="openDriverPayModal('${o.id}')">💵 Pay</button>
                         ${o.stage === 'DeliveryStart'
                           ? `<button type="button" class="btn btn-primary btn-sm" onclick="advanceOrderSimple('${o.id}','DeliveryStart','POD','Delivery started')">🚚 Start</button>`
                           : o.stage === 'POD'
@@ -8611,10 +8989,9 @@ function renderDelivery() {
               <div class="muted">📦 ${items.map(i => `${escapeHtml(i.name)} × ${i.qty}`).join(', ')}</div>
             </div>
 
-            <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;">
+            <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;">
               <button type="button" class="btn btn-secondary btn-sm" style="padding:8px 4px;font-size:12px;" onclick="openDriverInvoiceModal('${o.id}')">📄 Invoice</button>
               <button type="button" class="btn btn-secondary btn-sm" style="padding:8px 4px;font-size:12px;" onclick="openDriverReturnModal('${o.id}')">↩️ Return</button>
-              <button type="button" class="btn btn-secondary btn-sm" style="padding:8px 4px;font-size:12px;" onclick="openDriverPayModal('${o.id}')">💵 Pay</button>
               ${o.stage === 'DeliveryStart'
                 ? `<button type="button" class="btn btn-primary btn-sm" style="padding:8px 4px;font-size:12px;" onclick="advanceOrderSimple('${o.id}','DeliveryStart','POD','Driver started delivery')">🚚 Start</button>`
                 : o.stage === 'POD'
@@ -8707,7 +9084,6 @@ function renderDriverPaySummary() {
                       <div class="flex" style="gap:6px;flex-wrap:wrap;">
                         <button type="button" class="btn btn-secondary btn-sm" onclick="openDriverInvoiceModal('${o.id}')">📄 Invoice</button>
                         <button type="button" class="btn btn-secondary btn-sm" onclick="openDriverReturnModal('${o.id}')">↩️ Return</button>
-                        <button type="button" class="btn btn-secondary btn-sm" onclick="openDriverPayModal('${o.id}')">💵 Pay</button>
                         ${o.stage === 'DeliveryStart'
                           ? `<button type="button" class="btn btn-primary btn-sm" onclick="advanceOrderSimple('${o.id}','DeliveryStart','POD','Delivery started')">🚚 Start</button>`
                           : o.stage === 'POD'
@@ -8923,17 +9299,102 @@ function submitDriverPay(e, orderId) {
   showToast(`Payment ${formatMoney(amt)} (${method}) recorded!`, 'success');
 }
 
+function handlePodPhotoSelect(e) {
+  const files = Array.from(e.target.files || []);
+  if (!files.length) return;
+  if (!window._podPendingPhotos) window._podPendingPhotos = [];
+  files.forEach(file => {
+    const reader = new FileReader();
+    reader.onload = async () => {
+      let dataUrl = reader.result;
+      if (String(file.type || '').startsWith('image/')) {
+        try { dataUrl = await compressImageDataUrl(dataUrl); } catch (err) {}
+      }
+      window._podPendingPhotos.push({
+        name: file.name || ('pod_' + Date.now() + '.jpg'),
+        mimeType: file.type || 'image/jpeg',
+        dataUrl
+      });
+      renderPodPhotoPreview();
+    };
+    reader.readAsDataURL(file);
+  });
+  e.target.value = '';
+}
+
+function removePodPhoto(idx) {
+  if (!window._podPendingPhotos) return;
+  window._podPendingPhotos.splice(idx, 1);
+  renderPodPhotoPreview();
+}
+
+function renderPodPhotoPreview() {
+  const box = document.getElementById('pod-photo-preview');
+  if (!box) return;
+  const list = window._podPendingPhotos || [];
+  if (!list.length) { box.innerHTML = ''; return; }
+  box.innerHTML = list.map((f, idx) => `
+    <div style="position:relative;width:68px;height:68px;border-radius:8px;overflow:hidden;border:1px solid var(--border);background:#f8fafc;">
+      <img src="${escapeHtml(f.dataUrl)}" onclick="openMediaFullModal('image','${escapeHtml(f.dataUrl)}')" style="width:100%;height:100%;object-fit:cover;cursor:pointer;" title="${escapeHtml(f.name)}" />
+      <button type="button" onclick="removePodPhoto(${idx})" style="position:absolute;top:2px;right:2px;width:18px;height:18px;border-radius:50%;border:none;background:rgba(15,23,42,0.75);color:#fff;font-size:11px;line-height:18px;text-align:center;cursor:pointer;padding:0;">×</button>
+    </div>
+  `).join('');
+}
+
 function openPodModal(orderId) {
   const o = state.saleOrders.find(x => x.id === orderId);
+  if (!o) return;
+  window._podPendingPhotos = [];
+  const ex = getDriverOrderExtras()[o.id] || {};
+  const remaining = Math.max(0, Number(o.totalAmount || 0) - Number(ex.paidAmount || 0));
   openModal('Proof of Delivery (POD) — ' + o.orderNo, `
     <form onsubmit="submitPod(event, '${orderId}')">
-      <div class="form-group"><label>Recipient Name</label><input type="text" id="pod-recipient" placeholder="Name of person receiving goods" required /></div>
+      <div class="form-group"><label>Recipient Name</label><input type="text" id="pod-recipient" value="${escapeHtml(o.customerName || '')}" placeholder="Name of person receiving goods" required /></div>
+
+      <div style="padding:10px 12px;border-radius:10px;background:var(--surface-alt);border:1px solid var(--border);margin-bottom:12px;">
+        <div class="flex-between" style="margin-bottom:8px;">
+          <strong style="font-size:13px;color:#0f172a;">💵 Payment Collection</strong>
+          <span style="font-size:12.5px;font-weight:700;color:var(--primary);">Total: ${formatMoney(o.totalAmount)} • Due: ${formatMoney(remaining)}</span>
+        </div>
+        <div class="form-row">
+          <div class="form-group" style="margin-bottom:8px;">
+            <label>Pay Amount</label>
+            <input type="number" step="0.01" min="0" id="pod-pay-amt" value="${remaining.toFixed(2)}" required />
+          </div>
+          <div class="form-group" style="margin-bottom:8px;">
+            <label>Payment Method <span style="color:#dc2626;">*</span></label>
+            <select id="pod-pay-method" required>
+              <option value="">-- Select Method --</option>
+              <option value="Cash" ${ex.payMethod === 'Cash' ? 'selected' : ''}>Cash</option>
+              <option value="KHQR / ABA" ${ex.payMethod === 'KHQR / ABA' ? 'selected' : ''}>KHQR / ABA</option>
+              <option value="Bank Transfer" ${ex.payMethod === 'Bank Transfer' ? 'selected' : ''}>Bank Transfer</option>
+              <option value="Credit / Terms" ${ex.payMethod === 'Credit / Terms' ? 'selected' : ''}>Credit / Terms</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-group" style="margin-bottom:0;">
+          <label>Payment Note / Ref (Optional)</label>
+          <input type="text" id="pod-pay-note" value="${escapeHtml(ex.payNote || '')}" placeholder="Receipt # or payment note..." />
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label>POD Photo (Camera / Upload Image)</label>
+        <input type="file" id="pod-camera-input" accept="image/*" capture="environment" style="display:none;" onchange="handlePodPhotoSelect(event)" />
+        <input type="file" id="pod-upload-input" accept="image/*" multiple style="display:none;" onchange="handlePodPhotoSelect(event)" />
+        <div class="flex" style="gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('pod-camera-input').click()">📷 Camera</button>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('pod-upload-input').click()">🖼️ Upload Image</button>
+        </div>
+        <div id="pod-photo-preview" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;"></div>
+      </div>
+
       <div class="form-group"><label>Delivery Notes / Condition</label><textarea id="pod-notes" rows="2" placeholder="All items received in good condition"></textarea></div>
       <div class="form-group">
         <div class="flex-between mb-1"><label style="margin:0;">Customer Signature</label><button type="button" class="link-btn" onclick="clearSigPad()">Clear</button></div>
         <canvas id="sig-canvas" class="sig-pad" width="460" height="130"></canvas>
       </div>
-      <button type="submit" class="btn btn-success btn-full">Confirm Delivery &amp; Save POD</button>
+      <button type="submit" id="pod-submit-btn" class="btn btn-success btn-full">Confirm Delivery &amp; Save POD</button>
     </form>
   `);
   initSigPad();
@@ -8965,21 +9426,68 @@ function clearSigPad() {
 
 async function submitPod(e, orderId) {
   e.preventDefault();
+  const payMethod = document.getElementById('pod-pay-method')?.value || '';
+  if (!payMethod) {
+    return showToast('Please select a Payment Method.', 'error');
+  }
+  const subBtn = document.getElementById('pod-submit-btn');
+  if (subBtn) { subBtn.disabled = true; subBtn.textContent = 'Saving POD...'; }
+
+  const payAmt = Number(document.getElementById('pod-pay-amt')?.value || 0);
+  const payNote = (document.getElementById('pod-pay-note')?.value || '').trim();
+  const ex = getDriverOrderExtras()[orderId] || {};
+  const newPaid = Number(ex.paidAmount || 0) + payAmt;
+
+  const pendingPhotos = window._podPendingPhotos || [];
+  const uploadedPhotos = [];
+  const isAppsScriptHost = typeof google !== 'undefined' && google.script && google.script.run;
+  for (const f of pendingPhotos) {
+    if (state.sheetUrl || isAppsScriptHost) {
+      try {
+        const up = await apiRequest('uploadChatMedia', {
+          base64Data: String(f.dataUrl || '').replace(/^data:.*?;base64,/, ''),
+          mimeType: f.mimeType,
+          fileName: f.name,
+          folderId: state.driveFolderId || ''
+        });
+        if (up && up.ok) {
+          uploadedPhotos.push(up.imageUrl || up.downloadUrl);
+          continue;
+        }
+      } catch (err) {}
+    }
+    uploadedPhotos.push(f.dataUrl);
+  }
+
+  saveDriverOrderExtra(orderId, {
+    paidAmount: newPaid,
+    payMethod,
+    payNote,
+    paidAt: new Date().toISOString(),
+    podPhotos: uploadedPhotos
+  });
+
   const canvas = document.getElementById('sig-canvas');
   const pod = {
     recipient: document.getElementById('pod-recipient').value,
     notes: document.getElementById('pod-notes').value,
+    payAmount: payAmt,
+    payMethod,
+    payNote,
+    photos: uploadedPhotos,
     signature: canvas ? canvas.toDataURL('image/png') : ''
   };
   const res = await apiRequest('advanceSaleOrder', {
     orderId, completedStage: 'POD', nextStage: 'Completed',
-    pod, note: 'POD signed by ' + pod.recipient, actorName: state.user.name
+    pod, note: `POD signed by ${pod.recipient} • Paid ${formatMoney(payAmt)} (${payMethod})`, actorName: state.user.name
   });
+  if (subBtn) { subBtn.disabled = false; subBtn.textContent = 'Confirm Delivery & Save POD'; }
   if (res.ok) {
+    window._podPendingPhotos = [];
     await completeOrderStageTasks(orderId, 'POD');
     closeModal();
     await syncFromBackend(false);
-    showToast('POD saved & Order Delivered!', 'success');
+    showToast('POD & Payment saved — Order Delivered!', 'success');
   }
 }
 
