@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.105.0';
-const APP_UPDATED_AT = '2026-12-29 14:54';
+const APP_VERSION = 'v1.106.0';
+const APP_UPDATED_AT = '2026-12-29 15:00';
 
 function canStartSaleOrder() {
   const r = String(state.user?.role || '').trim().toLowerCase();
@@ -7840,11 +7840,6 @@ function setDriverDeliveryFilter(f) {
 }
 
 function renderDelivery() {
-  const today = getLocalDateStr();
-  const myAtt = state.attendance.filter(r => String(r.userId) === String(state.user.id));
-  const todayRec = [...myAtt].reverse().find(r => normalizeAttDate(r.date) === today || (r.checkInTime && getLocalDateStr(r.checkInTime) === today));
-  const isCheckedIn = Boolean(todayRec && todayRec.checkInTime && !todayRec.checkOutTime);
-
   const isDriver = state.user?.role === 'Delivery';
   const filter = state.deliveryFilter || 'Active';
   const extras = getDriverOrderExtras();
@@ -7864,27 +7859,6 @@ function renderDelivery() {
 
   return `
     <div style="max-width:560px;margin:0 auto;display:flex;flex-direction:column;gap:12px;">
-      <div class="card" style="background:linear-gradient(135deg,#eff6ff,#f8fafc);border:1px solid #bfdbfe;margin-bottom:0;">
-        <div class="flex-between" style="gap:10px;flex-wrap:wrap;margin-bottom:10px;">
-          <div class="flex" style="gap:10px;align-items:center;">
-            ${renderAvatar(state.user, 42, 16)}
-            <div>
-              <strong style="font-size:15px;color:#0f172a;">🚚 ${escapeHtml(state.user.name)}</strong>
-              <div class="muted" style="font-size:12px;">${escapeHtml(today)} • In: <strong>${todayRec && todayRec.checkInTime ? formatTime(todayRec.checkInTime) : 'Not Yet'}</strong> • Out: <strong>${todayRec && todayRec.checkOutTime ? formatTime(todayRec.checkOutTime) : 'Not Yet'}</strong></div>
-            </div>
-          </div>
-          <button type="button" class="btn btn-ghost btn-sm danger" onclick="handleLogout()">Logout</button>
-        </div>
-        <div class="flex" style="gap:8px;">
-          <button type="button" class="btn btn-success btn-sm" style="flex:1;padding:10px;border-radius:10px;${isCheckedIn ? 'opacity:0.55;cursor:not-allowed;' : ''}" ${isCheckedIn ? 'disabled' : ''} onclick="handleAttendanceCheck('IN')">
-            ${isCheckedIn ? '🔒 Checked In' : '✓ Check In'}
-          </button>
-          <button type="button" class="btn btn-primary btn-sm" style="flex:1;padding:10px;border-radius:10px;${!isCheckedIn ? 'opacity:0.55;cursor:not-allowed;' : ''}" ${!isCheckedIn ? 'disabled' : ''} onclick="handleAttendanceCheck('OUT')">
-            ⏹ Check Out
-          </button>
-        </div>
-      </div>
-
       <div class="pill-tabs" style="margin-bottom:0;">
         ${['Active', 'Delivered', 'All'].map(f => `<button class="pill-tab ${filter === f ? 'active' : ''}" onclick="setDriverDeliveryFilter('${f}')">${f}</button>`).join('')}
       </div>
