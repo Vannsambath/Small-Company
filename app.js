@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.107.0';
-const APP_UPDATED_AT = '2026-12-29 15:02';
+const APP_VERSION = 'v1.108.0';
+const APP_UPDATED_AT = '2026-12-29 15:12';
 
 function canStartSaleOrder() {
   const r = String(state.user?.role || '').trim().toLowerCase();
@@ -5608,22 +5608,6 @@ function renderAttendance() {
         <button type="button" class="btn btn-secondary btn-sm" onclick="openLeaveRequestModal()">+ Request Leave</button>
       </div>
 
-      <div style="background:var(--surface-alt);border:1px solid var(--border);border-radius:10px;padding:12px;margin-bottom:14px;">
-        <div class="flex-between">
-          <div>
-            <div class="muted">Location Check-In/Out Zone</div>
-            <strong style="color:${insideZone ? 'var(--success)' : 'var(--danger)'};">${escapeHtml(distText)}</strong>
-          </div>
-          <button type="button" class="btn btn-ghost btn-sm" onclick="refreshAttendanceGps()">📍 Check GPS</button>
-        </div>
-        ${(gps || hasZone) ? renderMiniGoogleMap(
-          gps ? gps.lat : cfg.zoneLat,
-          gps ? gps.lng : cfg.zoneLng,
-          gps ? `Your GPS (${gps.lat.toFixed(5)}, ${gps.lng.toFixed(5)})` : `Office Zone (${cfg.zoneLat}, ${cfg.zoneLng})`,
-          190
-        ) : ''}
-      </div>
-
       <div class="kpi-grid" style="margin-bottom:14px;">
         <div class="kpi-card">
           <div class="kpi-label">Check In</div>
@@ -5637,13 +5621,29 @@ function renderAttendance() {
         </div>
       </div>
 
-      <div class="flex">
+      <div class="flex" style="margin-bottom:14px;">
         <button type="button" class="btn btn-success" style="flex:1;${isCheckedIn ? 'opacity:0.55;cursor:not-allowed;' : ''}" ${isCheckedIn ? 'disabled' : ''} onclick="handleAttendanceCheck('IN')">
           ${isCheckedIn ? '🔒 Checked In' : '✓ Check In Now'}
         </button>
         <button type="button" class="btn btn-primary" style="flex:1;${!isCheckedIn ? 'opacity:0.55;cursor:not-allowed;' : ''}" ${!isCheckedIn ? 'disabled' : ''} onclick="handleAttendanceCheck('OUT')">
           ⏹ Check Out Now
         </button>
+      </div>
+
+      <div style="background:var(--surface-alt);border:1px solid var(--border);border-radius:10px;padding:12px;">
+        <div class="flex-between">
+          <div>
+            <div class="muted">Location Check-In/Out Zone</div>
+            <strong style="color:${insideZone ? 'var(--success)' : 'var(--danger)'};">${escapeHtml(distText)}</strong>
+          </div>
+          <button type="button" class="btn btn-ghost btn-sm" onclick="refreshAttendanceGps()">📍 Check GPS</button>
+        </div>
+        ${(gps || hasZone) ? renderMiniGoogleMap(
+          gps ? gps.lat : cfg.zoneLat,
+          gps ? gps.lng : cfg.zoneLng,
+          gps ? `Your GPS (${gps.lat.toFixed(5)}, ${gps.lng.toFixed(5)})` : `Office Zone (${cfg.zoneLat}, ${cfg.zoneLng})`,
+          190
+        ) : ''}
       </div>
     </div>
 
