@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.131.0';
-const APP_UPDATED_AT = '2026-12-29 22:13';
+const APP_VERSION = 'v1.134.0';
+const APP_UPDATED_AT = '2026-12-29 22:38';
 
 function canStartSaleOrder() {
   const r = String(state.user?.role || '').trim().toLowerCase();
@@ -3897,16 +3897,18 @@ function renderWork() {
               const ordId = t._orderId || (ordMatch ? ordMatch[1] : '');
               const ord = ordId ? state.saleOrders.find(x => x.id === ordId) : null;
               const cleanDesc = String(t.description || '').replace(/\[OrderId:[^\]]+\]/g, '').replace(/\[OrderStage:[^\]]+\]/g, '').trim();
+              const dateStr = (ord && ord.createdAt) ? formatTime(ord.createdAt) : (t.createdAt ? formatTime(t.createdAt) : '');
               return `
               <tr>
                 <td>
                   ${t._approvalId ? `<strong style="cursor:pointer;color:var(--primary);" onclick="openApprovalDetailModal('${t._approvalId}')">${escapeHtml(t.title)}</strong>` : ord ? `<strong style="cursor:pointer;color:var(--primary);" onclick="openSaleOrderDetailModal('${ord.id}', true)">${escapeHtml(t.title)}</strong>` : `<strong>${escapeHtml(t.title)}</strong>`}
                   <div class="muted">${escapeHtml(cleanDesc)}</div>
+                  ${dateStr ? `<div class="muted" style="font-size:11.5px;margin-top:2px;">🕒 ${escapeHtml(dateStr)}</div>` : ''}
                 </td>
                 <td>${escapeHtml(t.assigneeName)}</td>
                 <td>${escapeHtml(t.department)}</td>
                 <td><span class="badge ${t.priority === 'Urgent' || t.priority === 'High' ? 'badge-red' : 'badge-blue'}">${escapeHtml(t.priority)}</span></td>
-                <td>${escapeHtml(t.dueDate || '-')}</td>
+                <td>${escapeHtml(t.dueDate || dateStr || '-')}</td>
                 <td><span class="badge ${t.status === 'Completed' || t.status === 'Approved' ? 'badge-green' : t.status === 'In Progress' ? 'badge-blue' : 'badge-yellow'}">${escapeHtml(t.status)}</span></td>
                 <td>
                   ${t._isApprovedItem ? `<span class="badge badge-green">✓ Approved</span>` : ord && t.status !== 'Completed' ? renderOrderStageAction(ord) : `
@@ -7264,7 +7266,7 @@ function openSaleOrderDetailModal(orderId, fromWork = false) {
   try { items = JSON.parse(o.itemsJson || '[]'); } catch (e) {}
   const currentIdx = ORDER_STAGES.findIndex(s => s.key === o.stage);
   const userRole = String(state.user?.role || '').trim().toLowerCase();
-  const isAccountantView = fromWork && o.stage === 'AccountCheck' && userRole === 'accountant';
+  const isAccountantView = fromWork && o.stage === 'AccountCheck' && (userRole === 'accountant' || userRole === 'admin');
   const chk = getAccountOrderCheckState(orderId);
 
   const checkBtnHtml = (checked, key) => `
@@ -7353,9 +7355,6 @@ function setOrderFilter(s) { state.orderFilter = s; renderCurrentPage(); }
 function renderOrderStageAction(o) {
   if (o.stage === 'Completed') {
     return `<span class="badge badge-green">✓ Delivered (POD Complete)</span>`;
-  }
-  if (String(state.user?.role || '').trim().toLowerCase() === 'admin') {
-    return `<span class="badge badge-yellow">👁 View Only (Admin)</span>`;
   }
   switch (o.stage) {
     case 'AccountCheck':
@@ -8975,7 +8974,7 @@ function renderDelivery() {
                         <button type="button" class="btn btn-secondary btn-sm" onclick="openDriverInvoiceModal('${o.id}')">📄 Invoice</button>
                         ${o.stage !== 'Completed' ? `<button type="button" class="btn btn-secondary btn-sm" onclick="openDriverReturnModal('${o.id}')">↩️ Return</button>` : ''}
                         ${o.stage === 'DeliveryStart'
-                          ? `<button type="button" class="btn btn-primary btn-sm" onclick="advanceOrderSimple('${o.id}','DeliveryStart','POD','Delivery started')">🚚 Start</button>`
+                          ? `<button type="button" class="btn btn-primary btn-sm" onclick="openDriverDeliveryChecklistModal('${o.id}')">🚚 Start</button>`
                           : o.stage === 'POD'
                             ? `<button type="button" class="btn btn-success btn-sm" onclick="openPodModal('${o.id}')">✍ POD</button>`
                             : `<span class="badge badge-green">✅ Done</span>`}
@@ -9030,7 +9029,7 @@ function renderDelivery() {
               <button type="button" class="btn btn-secondary btn-sm" style="padding:8px 4px;font-size:12px;" onclick="openDriverInvoiceModal('${o.id}')">📄 Invoice</button>
               ${o.stage !== 'Completed' ? `<button type="button" class="btn btn-secondary btn-sm" style="padding:8px 4px;font-size:12px;" onclick="openDriverReturnModal('${o.id}')">↩️ Return</button>` : ''}
               ${o.stage === 'DeliveryStart'
-                ? `<button type="button" class="btn btn-primary btn-sm" style="padding:8px 4px;font-size:12px;" onclick="advanceOrderSimple('${o.id}','DeliveryStart','POD','Driver started delivery')">🚚 Start</button>`
+                ? `<button type="button" class="btn btn-primary btn-sm" style="padding:8px 4px;font-size:12px;" onclick="openDriverDeliveryChecklistModal('${o.id}')">🚚 Start</button>`
                 : o.stage === 'POD'
                   ? `<button type="button" class="btn btn-success btn-sm" style="padding:8px 4px;font-size:12px;" onclick="openPodModal('${o.id}')">✍ POD</button>`
                   : `<button type="button" class="btn btn-ghost btn-sm" style="padding:8px 4px;font-size:12px;color:#16a34a;" onclick="openDriverInvoiceModal('${o.id}')">✅ Done</button>`}
@@ -9122,7 +9121,7 @@ function renderDriverPaySummary() {
                         <button type="button" class="btn btn-secondary btn-sm" onclick="openDriverInvoiceModal('${o.id}')">📄 Invoice</button>
                         ${o.stage !== 'Completed' ? `<button type="button" class="btn btn-secondary btn-sm" onclick="openDriverReturnModal('${o.id}')">↩️ Return</button>` : ''}
                         ${o.stage === 'DeliveryStart'
-                          ? `<button type="button" class="btn btn-primary btn-sm" onclick="advanceOrderSimple('${o.id}','DeliveryStart','POD','Delivery started')">🚚 Start</button>`
+                          ? `<button type="button" class="btn btn-primary btn-sm" onclick="openDriverDeliveryChecklistModal('${o.id}')">🚚 Start</button>`
                           : o.stage === 'POD'
                             ? `<button type="button" class="btn btn-success btn-sm" onclick="openPodModal('${o.id}')">✍ POD</button>`
                             : `<span class="badge badge-green">✅ Done</span>`}
@@ -9299,6 +9298,97 @@ async function submitDriverReturn(e, orderId) {
   closeModal();
   renderCurrentPage();
   showToast('Return recorded & stock updated!', 'success');
+}
+
+function openDriverDeliveryChecklistModal(orderId) {
+  const o = state.saleOrders.find(x => x.id === orderId);
+  if (!o) return;
+  let items = [];
+  try { items = JSON.parse(o.itemsJson || '[]'); } catch (e) {}
+  window._driverLoadChecks = window._driverLoadChecks || {};
+  if (!window._driverLoadChecks[orderId]) window._driverLoadChecks[orderId] = {};
+  const chk = window._driverLoadChecks[orderId];
+
+  const rowsHtml = items.length === 0
+    ? '<tr><td colspan="3" class="muted">No items in this order.</td></tr>'
+    : items.map((it, idx) => {
+        const isChecked = Boolean(chk[String(idx)]);
+        return `
+          <tr>
+            <td>
+              <strong>${escapeHtml(it.sku ? `[${it.sku}] ` : '')}${escapeHtml(it.name)}</strong>
+              <div class="muted" style="font-size:11.5px;">${formatMoney(it.price)}</div>
+            </td>
+            <td><strong>× ${it.qty}</strong></td>
+            <td style="text-align:right;">
+              <button type="button" class="btn btn-sm ${isChecked ? 'btn-success' : 'btn-secondary'}" onclick="toggleDriverDeliveryItemCheck('${o.id}', ${idx})">
+                ${isChecked ? '✅ Checked' : '☐ Check'}
+              </button>
+            </td>
+          </tr>
+        `;
+      }).join('');
+
+  const checkedCount = items.filter((_, idx) => Boolean(chk[String(idx)])).length;
+
+  openModal(`Delivery Item Check — ${o.orderNo}`, `
+    <div style="display:flex;flex-direction:column;gap:12px;">
+      <div style="padding:10px 12px;border-radius:10px;background:var(--surface-alt);border:1px solid var(--border);font-size:12.5px;">
+        <div class="flex-between">
+          <strong style="font-size:14px;color:#0f172a;">${escapeHtml(o.customerName)}</strong>
+          <strong style="color:var(--primary);">${formatMoney(o.totalAmount)}</strong>
+        </div>
+        <div class="muted" style="margin-top:3px;">📞 ${escapeHtml(o.customerPhone)} • 📍 ${escapeHtml(o.customerAddress)}</div>
+        ${o.routeInfo ? `<div style="margin-top:3px;">🚚 <strong>${escapeHtml(o.routeInfo)}</strong></div>` : ''}
+      </div>
+
+      <div class="flex-between">
+        <strong style="font-size:13px;">Items to Deliver (${checkedCount} / ${items.length} checked)</strong>
+        <button type="button" class="link-btn" onclick="checkAllDriverDeliveryItems('${o.id}', ${items.length})">✓ Check All</button>
+      </div>
+
+      <div style="border:1px solid var(--border);border-radius:10px;overflow:hidden;">
+        <table style="width:100%;">
+          <thead>
+            <tr><th>Item</th><th>Qty</th><th style="text-align:right;">Checked</th></tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      </div>
+
+      <button type="button" class="btn btn-primary btn-full" onclick="confirmDriverDeliveryStart('${o.id}', ${items.length})">
+        🚚 Confirm Start Delivery → POD
+      </button>
+    </div>
+  `);
+}
+
+function toggleDriverDeliveryItemCheck(orderId, idx) {
+  window._driverLoadChecks = window._driverLoadChecks || {};
+  if (!window._driverLoadChecks[orderId]) window._driverLoadChecks[orderId] = {};
+  const k = String(idx);
+  window._driverLoadChecks[orderId][k] = !window._driverLoadChecks[orderId][k];
+  openDriverDeliveryChecklistModal(orderId);
+}
+
+function checkAllDriverDeliveryItems(orderId, count) {
+  window._driverLoadChecks = window._driverLoadChecks || {};
+  window._driverLoadChecks[orderId] = {};
+  for (let i = 0; i < count; i++) {
+    window._driverLoadChecks[orderId][String(i)] = true;
+  }
+  openDriverDeliveryChecklistModal(orderId);
+}
+
+async function confirmDriverDeliveryStart(orderId, count) {
+  const chk = (window._driverLoadChecks && window._driverLoadChecks[orderId]) || {};
+  for (let i = 0; i < count; i++) {
+    if (!chk[String(i)]) {
+      return showToast('Please check all items before starting delivery.', 'error');
+    }
+  }
+  closeModal();
+  await advanceOrderSimple(orderId, 'DeliveryStart', 'POD', 'Driver checked all items & started delivery');
 }
 
 function openDriverPayModal(orderId) {
