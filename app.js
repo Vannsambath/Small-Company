@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.72.0';
-const APP_UPDATED_AT = '2026-12-29 11:13';
+const APP_VERSION = 'v1.85.0';
+const APP_UPDATED_AT = '2026-12-29 11:58';
 
 const IMAGE_UPLOAD_MAX_DIM = 1200;
 const IMAGE_UPLOAD_QUALITY = 0.82;
@@ -630,16 +630,36 @@ function demoApiHandler(action, data) {
     case 'saveProduct': {
       if (data.id) {
         const p = db.Products.find(x => x.id === data.id);
-        Object.assign(p, { sku: data.sku, name: data.name, category: data.category, unit: data.unit, price: Number(data.price), cost: Number(data.cost), reorderLevel: Number(data.reorderLevel), status: data.status, updatedAt: now });
+        Object.assign(p, {
+          sku: data.sku, name: data.name, category: data.category, unit: data.unit,
+          price: Number(data.price), cost: Number(data.cost), reorderLevel: Number(data.reorderLevel),
+          status: data.status, cartonSize: data.cartonSize !== undefined ? data.cartonSize : (p.cartonSize || ''),
+          imageUrl: data.imageUrl !== undefined ? data.imageUrl : (p.imageUrl || ''),
+          stockInDate: data.stockInDate !== undefined ? data.stockInDate : (p.stockInDate || ''),
+          expiryDate: data.expiryDate !== undefined ? data.expiryDate : (p.expiryDate || ''),
+          warehouse: data.warehouse !== undefined ? data.warehouse : (p.warehouse || ''),
+          location: data.location !== undefined ? data.location : (p.location || ''), updatedAt: now
+        });
         saveDemoDb(db);
         return { ok: true, product: p };
       }
       const prod = {
         id: genId('prd'), companyId: data.companyId, sku: data.sku, name: data.name,
         category: data.category, unit: data.unit, price: Number(data.price), cost: Number(data.cost),
-        stock: Number(data.stock || 0), reorderLevel: Number(data.reorderLevel || 5), status: 'Active', updatedAt: now
+        stock: Number(data.stock || 0), reorderLevel: Number(data.reorderLevel || 5), status: 'Active',
+        cartonSize: data.cartonSize || '', imageUrl: data.imageUrl || '',
+        stockInDate: data.stockInDate || getLocalDateStr(), expiryDate: data.expiryDate || '',
+        warehouse: data.warehouse || '', location: data.location || '', updatedAt: now
       };
       db.Products.push(prod);
+      if (Number(prod.stock) > 0) {
+        db.StockMovements = db.StockMovements || [];
+        db.StockMovements.push({
+          id: genId('stk'), companyId: data.companyId, productId: prod.id, productName: prod.name,
+          type: 'IN', qty: Number(prod.stock), previousStock: 0, newStock: Number(prod.stock),
+          reason: `Opening Stock (${prod.stockInDate})`, referenceId: '', actorName: data.actorName || 'System', createdAt: now
+        });
+      }
       saveDemoDb(db);
       return { ok: true, product: prod };
     }
@@ -1324,6 +1344,7 @@ function navigate(page) {
     'products': 'Product Catalog',
     'stock': 'Stock Controller',
     'delivery': 'Delivery & POD',
+    'warehouses': 'Warehouse Location',
     'company': 'Company & Invites',
     'settings': 'Settings'
   };
@@ -1337,6 +1358,7 @@ function navigate(page) {
     'products': '+ Add Product',
     'stock': '+ Stock Adjustment',
     'delivery': '↻ Refresh Routes',
+    'warehouses': '',
     'company': '',
     'settings': ''
   };
@@ -1450,6 +1472,7 @@ function renderCurrentPage() {
     case 'products': container.innerHTML = renderProducts(); break;
     case 'stock': container.innerHTML = renderStockController(); break;
     case 'delivery': container.innerHTML = renderDelivery(); break;
+    case 'warehouses': container.innerHTML = renderWarehousesPage(); break;
     case 'company': container.innerHTML = renderCompany(); break;
     case 'settings': container.innerHTML = renderSettings(); break;
   }
@@ -5701,12 +5724,73 @@ async function submitLeaveRequest(e) {
 // 8. PRODUCTS
 // ==========================================
 
+function getFilteredProducts() {
+  const q = String(state.productSearch || '').trim().toLowerCase();
+  if (!q) return state.products;
+  return state.products.filter(p =>
+    String(p.sku || '').toLowerCase().includes(q) ||
+    String(p.name || '').toLowerCase().includes(q) ||
+    String(p.category || '').toLowerCase().includes(q) ||
+    String(p.cartonSize || '').toLowerCase().includes(q) ||
+    String(p.warehouse || '').toLowerCase().includes(q) ||
+    String(p.location || '').toLowerCase().includes(q)
+  );
+}
+
+function renderProductRowsHtml(list) {
+  if (!list.length) return '<tr><td colspan="10" class="muted">No matching products.</td></tr>';
+  const todayStr = getLocalDateStr();
+  return list.map(p => {
+    const inDt = p.stockInDate ? normalizeAttDate(p.stockInDate) : '';
+    const expDt = p.expiryDate ? normalizeAttDate(p.expiryDate) : '';
+    const isExpired = expDt && expDt < todayStr;
+    return `
+      <tr onclick="openProductDetailModal('${p.id}')" style="cursor:pointer;" title="Click to view full details">
+        <td><code>${escapeHtml(p.sku)}</code></td>
+        <td>
+          <div class="flex" style="gap:8px;align-items:center;">
+            ${p.imageUrl ? `<img src="${escapeHtml(p.imageUrl)}" onclick="event.stopPropagation();openMediaFullModal('image','${escapeHtml(p.imageUrl)}')" style="width:36px;height:36px;object-fit:cover;border-radius:8px;border:1px solid var(--border);cursor:pointer;flex-shrink:0;" />` : `<span style="width:36px;height:36px;border-radius:8px;background:var(--surface-alt);border:1px solid var(--border);display:inline-flex;align-items:center;justify-content:center;font-size:16px;flex-shrink:0;">📦</span>`}
+            <strong>${escapeHtml(p.name)}</strong>
+          </div>
+        </td>
+        <td>
+          <div>${escapeHtml(p.category)}</div>
+          ${(p.warehouse || p.location) ? `<div class="muted" style="font-size:11px;">🏭 ${escapeHtml(p.warehouse || '')}${p.location ? ' • ' + escapeHtml(p.location) : ''}</div>` : ''}
+        </td>
+        <td>
+          <div>${escapeHtml(p.unit)}</div>
+          ${p.cartonSize ? `<div class="muted" style="font-size:11px;">📦 ${escapeHtml(p.cartonSize)}</div>` : ''}
+        </td>
+        <td>${formatMoney(p.cost)}</td>
+        <td><strong>${formatMoney(p.price)}</strong></td>
+        <td><span class="badge ${Number(p.stock) <= Number(p.reorderLevel) ? 'badge-red' : 'badge-green'}">${p.stock} ${escapeHtml(p.unit)}</span></td>
+        <td style="font-size:11.5px;white-space:nowrap;">
+          ${inDt ? `<div>In: <strong>${escapeHtml(inDt)}</strong></div>` : ''}
+          ${expDt ? `<div style="color:${isExpired ? '#dc2626' : '#475569'};">Exp: <strong>${escapeHtml(expDt)}</strong></div>` : (!inDt ? '<span class="muted">-</span>' : '')}
+        </td>
+        <td><span class="badge badge-blue">${escapeHtml(p.status)}</span></td>
+        <td onclick="event.stopPropagation()"><button class="btn btn-secondary btn-sm" onclick="openProductModal('${p.id}')">Edit</button></td>
+      </tr>
+    `;
+  }).join('');
+}
+
+function updateProductsTable() {
+  const list = getFilteredProducts();
+  const tbody = document.getElementById('prd-table-tbody');
+  if (tbody) tbody.innerHTML = renderProductRowsHtml(list);
+  const titleEl = document.getElementById('prd-card-title');
+  if (titleEl) titleEl.textContent = `Products (${list.length}${state.productSearch ? ' / ' + state.products.length : ''})`;
+}
+
 function renderProducts() {
+  const list = getFilteredProducts();
   return `
     <div class="card">
-      <div class="card-header">
-        <div class="card-title">Products (${state.products.length})</div>
+      <div class="card-header" style="flex-wrap:wrap;gap:8px;">
+        <div id="prd-card-title" class="card-title">Products (${list.length}${state.productSearch ? ' / ' + state.products.length : ''})</div>
         <div class="flex" style="gap:8px;flex-wrap:wrap;">
+          <input type="text" id="prd-search-input" value="${escapeHtml(state.productSearch || '')}" oninput="state.productSearch=this.value;updateProductsTable();" placeholder="🔍 Search SKU, name, category..." style="padding:6px 11px;border:1px solid var(--border);border-radius:8px;font-size:13px;min-width:210px;" />
           <button type="button" class="btn btn-secondary btn-sm" onclick="create20SampleProducts()">⚡ Create 20 Products</button>
           <button type="button" class="btn btn-primary btn-sm" onclick="openProductModal()">+ Add Product</button>
         </div>
@@ -5714,22 +5798,10 @@ function renderProducts() {
       <div class="table-wrap">
         <table>
           <thead>
-            <tr><th>SKU</th><th>Product Name</th><th>Category</th><th>Unit</th><th>Cost</th><th>Price</th><th>Stock</th><th>Status</th><th>Action</th></tr>
+            <tr><th>SKU</th><th>Product Name</th><th>Category</th><th>Unit / Carton</th><th>Cost</th><th>Price</th><th>Stock</th><th>Dates</th><th>Status</th><th>Action</th></tr>
           </thead>
-          <tbody>
-            ${state.products.length === 0 ? '<tr><td colspan="9" class="muted">No products yet.</td></tr>' : state.products.map(p => `
-              <tr>
-                <td><code>${escapeHtml(p.sku)}</code></td>
-                <td><strong>${escapeHtml(p.name)}</strong></td>
-                <td>${escapeHtml(p.category)}</td>
-                <td>${escapeHtml(p.unit)}</td>
-                <td>${formatMoney(p.cost)}</td>
-                <td><strong>${formatMoney(p.price)}</strong></td>
-                <td><span class="badge ${Number(p.stock) <= Number(p.reorderLevel) ? 'badge-red' : 'badge-green'}">${p.stock} ${escapeHtml(p.unit)}</span></td>
-                <td><span class="badge badge-blue">${escapeHtml(p.status)}</span></td>
-                <td><button class="btn btn-secondary btn-sm" onclick="openProductModal('${p.id}')">Edit</button></td>
-              </tr>
-            `).join('')}
+          <tbody id="prd-table-tbody">
+            ${renderProductRowsHtml(list)}
           </tbody>
         </table>
       </div>
@@ -5738,28 +5810,32 @@ function renderProducts() {
 }
 
 async function create20SampleProducts() {
-  if (!confirm('Create 20 products with auto SKU into your inventory?')) return;
+  if (!confirm('Create 20 products with full info (SKU, Carton Size, Warehouse, Location, Stock In Date, Expiry) into your inventory?')) return;
+  const whs = getWarehouses();
+  const defWh = (whs[0] && whs[0].name) || 'Main Warehouse';
+  const defLoc = (whs[0] && whs[0].location) || 'A-01';
+  const todayStr = getLocalDateStr();
   const presets = [
-    { name: 'A4 Copy Paper (500 Sheets)', category: 'Office Supplies', unit: 'ream', reorderLevel: 10, cost: 3.20, price: 4.50, stock: 50 },
-    { name: 'Blue Ballpoint Pen (Box 12)', category: 'Office Supplies', unit: 'box', reorderLevel: 10, cost: 1.80, price: 3.00, stock: 40 },
-    { name: 'Heavy Duty Stapler', category: 'Office Supplies', unit: 'pcs', reorderLevel: 5, cost: 4.50, price: 7.50, stock: 20 },
-    { name: 'Sticky Notes Pack', category: 'Office Supplies', unit: 'pack', reorderLevel: 10, cost: 0.90, price: 1.80, stock: 60 },
-    { name: 'Whiteboard Marker Set', category: 'Office Supplies', unit: 'set', reorderLevel: 8, cost: 2.40, price: 4.20, stock: 30 },
-    { name: 'Wireless Mouse 2.4GHz', category: 'Electronics', unit: 'pcs', reorderLevel: 5, cost: 8.50, price: 14.00, stock: 25 },
-    { name: 'USB-C Fast Charging Cable', category: 'Electronics', unit: 'pcs', reorderLevel: 10, cost: 2.80, price: 6.00, stock: 45 },
-    { name: 'Mechanical Keyboard', category: 'Electronics', unit: 'pcs', reorderLevel: 3, cost: 24.00, price: 39.00, stock: 12 },
-    { name: 'LED Desk Lamp', category: 'Electronics', unit: 'pcs', reorderLevel: 4, cost: 11.00, price: 18.50, stock: 15 },
-    { name: '64GB USB Flash Drive', category: 'Electronics', unit: 'pcs', reorderLevel: 8, cost: 5.50, price: 9.90, stock: 35 },
-    { name: 'Bottled Drinking Water 500ml (Case 24)', category: 'Food & Beverage', unit: 'case', reorderLevel: 10, cost: 3.50, price: 5.50, stock: 30 },
-    { name: 'Arabica Coffee Beans 500g', category: 'Food & Beverage', unit: 'bag', reorderLevel: 5, cost: 7.50, price: 12.50, stock: 20 },
-    { name: 'Green Tea Box (25 Bags)', category: 'Food & Beverage', unit: 'box', reorderLevel: 6, cost: 2.20, price: 4.00, stock: 25 },
-    { name: 'Instant Noodle Cup (Pack 6)', category: 'Food & Beverage', unit: 'pack', reorderLevel: 8, cost: 3.00, price: 4.80, stock: 28 },
-    { name: 'Energy Drink 250ml (Case 24)', category: 'Food & Beverage', unit: 'case', reorderLevel: 5, cost: 14.00, price: 21.00, stock: 16 },
-    { name: 'Packing Tape 48mm', category: 'General', unit: 'roll', reorderLevel: 12, cost: 0.85, price: 1.50, stock: 80 },
-    { name: 'Cardboard Shipping Box (Medium)', category: 'General', unit: 'pcs', reorderLevel: 20, cost: 0.65, price: 1.20, stock: 100 },
-    { name: 'Hand Sanitizer 500ml', category: 'General', unit: 'bottle', reorderLevel: 10, cost: 2.50, price: 4.50, stock: 30 },
-    { name: 'Microfiber Cleaning Cloth', category: 'General', unit: 'pcs', reorderLevel: 10, cost: 0.75, price: 1.60, stock: 45 },
-    { name: 'Thermal Receipt Paper Roll', category: 'General', unit: 'roll', reorderLevel: 15, cost: 0.95, price: 1.90, stock: 60 }
+    { name: 'A4 Copy Paper (500 Sheets)', category: 'Office Supplies', unit: 'ream', cartonSize: '5 reams / carton', reorderLevel: 10, cost: 3.20, price: 4.50, stock: 50, expiryDate: '2029-12-31' },
+    { name: 'Blue Ballpoint Pen (Box 12)', category: 'Office Supplies', unit: 'box', cartonSize: '24 boxes / carton', reorderLevel: 10, cost: 1.80, price: 3.00, stock: 40, expiryDate: '2028-12-31' },
+    { name: 'Heavy Duty Stapler', category: 'Office Supplies', unit: 'pcs', cartonSize: '20 pcs / carton', reorderLevel: 5, cost: 4.50, price: 7.50, stock: 20, expiryDate: '2030-12-31' },
+    { name: 'Sticky Notes Pack', category: 'Office Supplies', unit: 'pack', cartonSize: '48 packs / carton', reorderLevel: 10, cost: 0.90, price: 1.80, stock: 60, expiryDate: '2028-12-31' },
+    { name: 'Whiteboard Marker Set', category: 'Office Supplies', unit: 'set', cartonSize: '24 sets / carton', reorderLevel: 8, cost: 2.40, price: 4.20, stock: 30, expiryDate: '2028-06-30' },
+    { name: 'Wireless Mouse 2.4GHz', category: 'Electronics', unit: 'pcs', cartonSize: '20 pcs / carton', reorderLevel: 5, cost: 8.50, price: 14.00, stock: 25, expiryDate: '2030-12-31' },
+    { name: 'USB-C Fast Charging Cable', category: 'Electronics', unit: 'pcs', cartonSize: '50 pcs / carton', reorderLevel: 10, cost: 2.80, price: 6.00, stock: 45, expiryDate: '2030-12-31' },
+    { name: 'Mechanical Keyboard', category: 'Electronics', unit: 'pcs', cartonSize: '10 pcs / carton', reorderLevel: 3, cost: 24.00, price: 39.00, stock: 12, expiryDate: '2030-12-31' },
+    { name: 'LED Desk Lamp', category: 'Electronics', unit: 'pcs', cartonSize: '12 pcs / carton', reorderLevel: 4, cost: 11.00, price: 18.50, stock: 15, expiryDate: '2030-12-31' },
+    { name: '64GB USB Flash Drive', category: 'Electronics', unit: 'pcs', cartonSize: '40 pcs / carton', reorderLevel: 8, cost: 5.50, price: 9.90, stock: 35, expiryDate: '2030-12-31' },
+    { name: 'Bottled Drinking Water 500ml (Case 24)', category: 'Food & Beverage', unit: 'case', cartonSize: '24 bottles / case', reorderLevel: 10, cost: 3.50, price: 5.50, stock: 30, expiryDate: '2027-12-31' },
+    { name: 'Arabica Coffee Beans 500g', category: 'Food & Beverage', unit: 'bag', cartonSize: '12 bags / carton', reorderLevel: 5, cost: 7.50, price: 12.50, stock: 20, expiryDate: '2027-09-30' },
+    { name: 'Green Tea Box (25 Bags)', category: 'Food & Beverage', unit: 'box', cartonSize: '24 boxes / carton', reorderLevel: 6, cost: 2.20, price: 4.00, stock: 25, expiryDate: '2027-11-30' },
+    { name: 'Instant Noodle Cup (Pack 6)', category: 'Food & Beverage', unit: 'pack', cartonSize: '12 packs / carton', reorderLevel: 8, cost: 3.00, price: 4.80, stock: 28, expiryDate: '2027-08-31' },
+    { name: 'Energy Drink 250ml (Case 24)', category: 'Food & Beverage', unit: 'case', cartonSize: '24 cans / case', reorderLevel: 5, cost: 14.00, price: 21.00, stock: 16, expiryDate: '2027-10-31' },
+    { name: 'Packing Tape 48mm', category: 'General', unit: 'roll', cartonSize: '36 rolls / carton', reorderLevel: 12, cost: 0.85, price: 1.50, stock: 80, expiryDate: '2029-06-30' },
+    { name: 'Cardboard Shipping Box (Medium)', category: 'General', unit: 'pcs', cartonSize: '25 pcs / bundle', reorderLevel: 20, cost: 0.65, price: 1.20, stock: 100, expiryDate: '2030-12-31' },
+    { name: 'Hand Sanitizer 500ml', category: 'General', unit: 'bottle', cartonSize: '12 bottles / carton', reorderLevel: 10, cost: 2.50, price: 4.50, stock: 30, expiryDate: '2028-03-31' },
+    { name: 'Microfiber Cleaning Cloth', category: 'General', unit: 'pcs', cartonSize: '50 pcs / carton', reorderLevel: 10, cost: 0.75, price: 1.60, stock: 45, expiryDate: '2030-12-31' },
+    { name: 'Thermal Receipt Paper Roll', category: 'General', unit: 'roll', cartonSize: '50 rolls / carton', reorderLevel: 15, cost: 0.95, price: 1.90, stock: 60, expiryDate: '2029-12-31' }
   ];
 
   openModal('Creating 20 Products', `
@@ -5775,12 +5851,19 @@ async function create20SampleProducts() {
     const stEl = document.getElementById('bulk-prd-status');
     if (stEl) stEl.textContent = `Creating product ${i + 1} / ${presets.length}...`;
     const item = presets[i];
+    const wh = whs[i % whs.length] || { name: defWh, location: defLoc };
     const res = await apiRequest('saveProduct', {
       companyId: state.user.companyId,
       sku: generateAutoSku(),
       name: item.name,
       category: item.category,
       unit: item.unit,
+      cartonSize: item.cartonSize,
+      warehouse: wh.name,
+      location: wh.location,
+      stockInDate: todayStr,
+      expiryDate: item.expiryDate,
+      actorName: state.user ? state.user.name : 'System',
       reorderLevel: item.reorderLevel,
       cost: item.cost,
       price: item.price,
@@ -5837,13 +5920,187 @@ function generateAutoSku() {
   return 'SKU-' + String(next).padStart(4, '0');
 }
 
+function renderWarehousesPage() {
+  const warehouses = getWarehouses();
+  return `
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <div class="card-title">Warehouse Locations (${warehouses.length})</div>
+          <div class="muted">Set storage zones (Warehouse Name + Location Number) for keeping stock</div>
+        </div>
+      </div>
+      <form onsubmit="addWarehouseZone(event)" class="flex" style="gap:8px;flex-wrap:wrap;margin-bottom:14px;align-items:flex-end;">
+        <div class="form-group" style="margin-bottom:0;flex:1;min-width:160px;">
+          <label style="font-size:11.5px;">Warehouse Name</label>
+          <input type="text" id="wh-name-inp" placeholder="e.g. Main Warehouse, Cold Room" required />
+        </div>
+        <div class="form-group" style="margin-bottom:0;width:160px;">
+          <label style="font-size:11.5px;">Location Number</label>
+          <input type="text" id="wh-loc-inp" placeholder="e.g. A-01, R2-S3" required />
+        </div>
+        <button type="submit" class="btn btn-primary btn-sm">+ Add Location</button>
+      </form>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Warehouse Name</th><th>Location Number</th><th>Products Stored</th><th>Action</th></tr></thead>
+          <tbody>
+            ${warehouses.length === 0 ? '<tr><td colspan="4" class="muted">No warehouse locations yet.</td></tr>' : warehouses.map(w => {
+              const count = state.products.filter(p => (p.warehouse || '') === w.name && (p.location || '') === w.location).length;
+              return `
+                <tr>
+                  <td><strong>🏭 ${escapeHtml(w.name)}</strong></td>
+                  <td><code>${escapeHtml(w.location)}</code></td>
+                  <td><span class="badge badge-blue">${count} product${count !== 1 ? 's' : ''}</span></td>
+                  <td><button type="button" class="btn btn-ghost btn-sm" style="color:#dc2626;" onclick="deleteWarehouseZone('${w.id}')">Delete</button></td>
+                </tr>
+              `;
+            }).join('')}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  `;
+}
+
+function openProductDetailModal(productId) {
+  const p = state.products.find(x => x.id === productId);
+  if (!p) return;
+  const inDt = p.stockInDate ? normalizeAttDate(p.stockInDate) : '-';
+  const expDt = p.expiryDate ? normalizeAttDate(p.expiryDate) : '-';
+  const todayStr = getLocalDateStr();
+  const isExpired = p.expiryDate && expDt !== '-' && expDt < todayStr;
+  const isLow = Number(p.stock) <= Number(p.reorderLevel);
+
+  openModal(`${p.name}`, `
+    <div style="display:flex;flex-direction:column;gap:14px;">
+      <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;padding:14px;border-radius:12px;background:linear-gradient(135deg,#f8fafc,#eff6ff);border:1px solid #dbeafe;">
+        ${p.imageUrl
+          ? `<img src="${escapeHtml(p.imageUrl)}" onclick="openMediaFullModal('image','${escapeHtml(p.imageUrl)}')" style="width:96px;height:96px;object-fit:cover;border-radius:12px;border:1px solid var(--border);cursor:pointer;flex-shrink:0;" title="Click to zoom" />`
+          : `<div style="width:96px;height:96px;border-radius:12px;background:#fff;border:1px solid var(--border);display:flex;align-items:center;justify-content:center;font-size:38px;flex-shrink:0;">📦</div>`}
+        <div style="flex:1;min-width:180px;">
+          <div class="flex" style="gap:6px;flex-wrap:wrap;margin-bottom:6px;">
+            <code style="font-size:12px;font-weight:700;background:#fff;padding:2px 8px;border-radius:6px;border:1px solid var(--border);">${escapeHtml(p.sku)}</code>
+            <span class="badge badge-purple">${escapeHtml(p.category || 'General')}</span>
+            <span class="badge badge-blue">${escapeHtml(p.status || 'Active')}</span>
+          </div>
+          <div style="font-size:18px;font-weight:800;color:#0f172a;margin-bottom:4px;">${escapeHtml(p.name)}</div>
+          <div class="muted" style="font-size:12.5px;">
+            ${(p.warehouse || p.location) ? `🏭 <strong>${escapeHtml(p.warehouse || '-')}</strong>${p.location ? ` • Location: <code>${escapeHtml(p.location)}</code>` : ''}` : '🏭 No warehouse location set'}
+          </div>
+        </div>
+        <div style="text-align:right;">
+          <div class="muted" style="font-size:11px;">Sale Price</div>
+          <strong style="font-size:22px;color:var(--primary);">${formatMoney(p.price)}</strong>
+        </div>
+      </div>
+
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;">
+        <div style="padding:10px 12px;border-radius:10px;border:1px solid var(--border);background:#fff;">
+          <div class="muted" style="font-size:11px;">Current Stock</div>
+          <div style="font-size:16px;font-weight:800;color:${isLow ? '#dc2626' : '#16a34a'};margin-top:2px;">${p.stock} ${escapeHtml(p.unit)}</div>
+          <div class="muted" style="font-size:11px;">Reorder Level: ${p.reorderLevel}</div>
+        </div>
+        <div style="padding:10px 12px;border-radius:10px;border:1px solid var(--border);background:#fff;">
+          <div class="muted" style="font-size:11px;">Cost Price</div>
+          <div style="font-size:16px;font-weight:800;color:#0f172a;margin-top:2px;">${formatMoney(p.cost)}</div>
+          <div class="muted" style="font-size:11px;">Unit: ${escapeHtml(p.unit)}</div>
+        </div>
+        <div style="padding:10px 12px;border-radius:10px;border:1px solid var(--border);background:#fff;">
+          <div class="muted" style="font-size:11px;">Size Cartons</div>
+          <div style="font-size:14px;font-weight:700;color:#0f172a;margin-top:4px;">${escapeHtml(p.cartonSize || '-')}</div>
+        </div>
+        <div style="padding:10px 12px;border-radius:10px;border:1px solid var(--border);background:#fff;">
+          <div class="muted" style="font-size:11px;">Stock In / Expired Date</div>
+          <div style="font-size:12.5px;color:#0f172a;margin-top:4px;">In: <strong>${escapeHtml(inDt)}</strong></div>
+          <div style="font-size:12.5px;color:${isExpired ? '#dc2626' : '#0f172a'};">Exp: <strong>${escapeHtml(expDt)}</strong></div>
+        </div>
+      </div>
+
+      <div class="flex" style="justify-content:flex-end;gap:8px;">
+        <button type="button" class="btn btn-secondary" onclick="closeModal()">Close</button>
+        <button type="button" class="btn btn-primary" onclick="openProductModal('${p.id}')">✏️ Edit Product</button>
+      </div>
+    </div>
+  `, true);
+}
+
+function getWarehouses() {
+  const cid = state.user ? (state.user.companyId || 'default') : 'default';
+  try {
+    const raw = localStorage.getItem('sc_warehouses_' + cid);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+    }
+  } catch (e) {}
+  return [{ id: 'wh_default_1', name: 'Main Warehouse', location: 'A-01' }];
+}
+
+function saveWarehouses(list) {
+  const cid = state.user ? (state.user.companyId || 'default') : 'default';
+  try { localStorage.setItem('sc_warehouses_' + cid, JSON.stringify(list)); } catch (e) {}
+}
+
+function addWarehouseZone(e) {
+  e.preventDefault();
+  const name = (document.getElementById('wh-name-inp')?.value || '').trim();
+  const location = (document.getElementById('wh-loc-inp')?.value || '').trim();
+  if (!name || !location) return;
+  const list = getWarehouses();
+  if (list.some(w => w.name.toLowerCase() === name.toLowerCase() && w.location.toLowerCase() === location.toLowerCase())) {
+    return showToast('This warehouse & location already exists.', 'error');
+  }
+  list.push({ id: 'wh_' + Date.now(), name, location });
+  saveWarehouses(list);
+  renderCurrentPage();
+  showToast(`Added ${name} (${location})!`, 'success');
+}
+
+function deleteWarehouseZone(whId) {
+  const list = getWarehouses().filter(w => w.id !== whId);
+  saveWarehouses(list);
+  renderCurrentPage();
+  showToast('Warehouse location removed.', 'info');
+}
+
+function onProductWarehouseChange(whName) {
+  const locSel = document.getElementById('prd-location');
+  if (!locSel) return;
+  const zones = getWarehouses().filter(w => !whName || w.name === whName);
+  locSel.innerHTML = `<option value="">-- Select Location --</option>` +
+    zones.map(w => `<option value="${escapeHtml(w.location)}">${escapeHtml(w.location)}</option>`).join('');
+  if (zones.length === 1) locSel.value = zones[0].location;
+}
+
 function openProductModal(productId = '') {
   const p = productId ? state.products.find(x => x.id === productId) : null;
   const categories = getProductCategories();
   const currentCat = p ? (p.category || 'General') : (categories[0] || 'General');
   const autoSku = p ? p.sku : generateAutoSku();
+  const warehouses = getWarehouses();
+  const whNames = Array.from(new Set(warehouses.map(w => w.name)));
+  const curWh = p ? (p.warehouse || '') : (whNames[0] || '');
+  const curLoc = p ? (p.location || '') : '';
+  const locOptions = warehouses.filter(w => !curWh || w.name === curWh).map(w => w.location);
+  if (curLoc && !locOptions.includes(curLoc)) locOptions.push(curLoc);
+  window._pendingProductImage = null;
+  const curImg = p && p.imageUrl ? p.imageUrl : '';
   openModal(p ? 'Edit Product' : 'Add New Product', `
     <form onsubmit="submitProduct(event, '${productId}')">
+      <div style="display:flex;align-items:center;gap:12px;margin-bottom:12px;padding:10px;border:1px solid var(--border);border-radius:10px;background:var(--surface-alt);">
+        <div id="prd-image-preview" style="width:58px;height:58px;border-radius:10px;border:1px solid var(--border);background:#fff;overflow:hidden;display:flex;align-items:center;justify-content:center;flex-shrink:0;">
+          ${curImg ? `<img src="${escapeHtml(curImg)}" style="width:100%;height:100%;object-fit:cover;" />` : `<span style="font-size:24px;">📦</span>`}
+        </div>
+        <div style="flex:1;">
+          <div style="font-size:12.5px;font-weight:700;margin-bottom:4px;">Product Image</div>
+          <input type="file" id="prd-image-file" accept="image/*" class="hidden" onchange="handleProductImageSelect(event)" />
+          <div class="flex" style="gap:6px;">
+            <button type="button" class="btn btn-secondary btn-sm" onclick="document.getElementById('prd-image-file').click()">📷 Upload Image</button>
+            ${curImg ? `<button type="button" class="btn btn-ghost btn-sm" style="color:#dc2626;" onclick="clearProductImage()">Remove</button>` : ''}
+          </div>
+        </div>
+      </div>
       <div class="form-row">
         <div class="form-group">
           <label>SKU (Auto)</label>
@@ -5858,21 +6115,90 @@ function openProductModal(productId = '') {
       </div>
       <div class="form-group"><label>Product Name</label><input type="text" id="prd-name" value="${p ? escapeHtml(p.name) : ''}" required /></div>
       <div class="form-row">
-        <div class="form-group"><label>Unit</label><input type="text" id="prd-unit" value="${p ? escapeHtml(p.unit) : 'pcs'}" required /></div>
-        <div class="form-group"><label>Reorder Level</label><input type="number" id="prd-reorder" value="${p ? p.reorderLevel : 5}" required /></div>
+        <div class="form-group">
+          <label>Warehouse</label>
+          <select id="prd-warehouse" onchange="onProductWarehouseChange(this.value)">
+            <option value="">-- Select Warehouse --</option>
+            ${whNames.map(wn => `<option value="${escapeHtml(wn)}" ${wn === curWh ? 'selected' : ''}>${escapeHtml(wn)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Location Number</label>
+          <select id="prd-location">
+            <option value="">-- Select Location --</option>
+            ${locOptions.map(ln => `<option value="${escapeHtml(ln)}" ${ln === curLoc ? 'selected' : ''}>${escapeHtml(ln)}</option>`).join('')}
+          </select>
+        </div>
       </div>
       <div class="form-row">
-        <div class="form-group"><label>Cost ($)</label><input type="number" step="0.01" id="prd-cost" value="${p ? p.cost : 0}" required /></div>
-        <div class="form-group"><label>Sale Price ($)</label><input type="number" step="0.01" id="prd-price" value="${p ? p.price : 0}" required /></div>
+        <div class="form-group"><label>Unit</label><input type="text" id="prd-unit" value="${p ? escapeHtml(p.unit) : 'pcs'}" required /></div>
+        <div class="form-group"><label>Size Cartons</label><input type="text" id="prd-carton" value="${p ? escapeHtml(p.cartonSize || '') : ''}" placeholder="e.g. 24 pcs / carton (40×30×25 cm)" /></div>
       </div>
-      ${p ? '' : `<div class="form-group"><label>Opening Stock</label><input type="number" id="prd-stock" value="0" /></div>`}
-      <button type="submit" class="btn btn-primary btn-full">Save Product</button>
+      <div class="form-row">
+        <div class="form-group"><label>Reorder Level</label><input type="number" id="prd-reorder" value="${p ? p.reorderLevel : 5}" required /></div>
+        <div class="form-group"><label>Cost ($)</label><input type="number" step="0.01" id="prd-cost" value="${p ? p.cost : 0}" required /></div>
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label>Sale Price ($)</label><input type="number" step="0.01" id="prd-price" value="${p ? p.price : 0}" required /></div>
+        ${p ? '<div class="form-group"></div>' : `<div class="form-group"><label>Opening Stock</label><input type="number" id="prd-stock" value="0" /></div>`}
+      </div>
+      <div class="form-row">
+        <div class="form-group"><label>Stock In Date (Auto)</label><input type="date" id="prd-stock-in-date" value="${p && p.stockInDate ? escapeHtml(normalizeAttDate(p.stockInDate)) : getLocalDateStr()}" /></div>
+        <div class="form-group"><label>Expired Date</label><input type="date" id="prd-expiry-date" value="${p && p.expiryDate ? escapeHtml(normalizeAttDate(p.expiryDate)) : ''}" /></div>
+      </div>
+      <button type="submit" id="prd-save-btn" class="btn btn-primary btn-full">Save Product</button>
     </form>
   `);
 }
 
+function handleProductImageSelect(e) {
+  const file = e.target.files && e.target.files[0];
+  e.target.value = '';
+  if (!file || !file.type.startsWith('image/')) return;
+  const reader = new FileReader();
+  reader.onload = async () => {
+    const compressed = await compressImageDataUrl(reader.result);
+    window._pendingProductImage = { name: file.name, dataUrl: compressed, cleared: false };
+    const prev = document.getElementById('prd-image-preview');
+    if (prev) prev.innerHTML = `<img src="${compressed}" style="width:100%;height:100%;object-fit:cover;" />`;
+  };
+  reader.readAsDataURL(file);
+}
+
+function clearProductImage() {
+  window._pendingProductImage = { cleared: true, dataUrl: '' };
+  const prev = document.getElementById('prd-image-preview');
+  if (prev) prev.innerHTML = `<span style="font-size:24px;">📦</span>`;
+}
+
 async function submitProduct(e, id) {
   e.preventDefault();
+  const btn = document.getElementById('prd-save-btn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+
+  const existing = id ? state.products.find(x => x.id === id) : null;
+  let imageUrl = existing ? (existing.imageUrl || '') : '';
+  if (window._pendingProductImage) {
+    if (window._pendingProductImage.cleared) {
+      imageUrl = '';
+    } else if (window._pendingProductImage.dataUrl) {
+      imageUrl = window._pendingProductImage.dataUrl;
+      const isAppsScriptHost = typeof google !== 'undefined' && google.script && google.script.run;
+      if (state.sheetUrl || isAppsScriptHost) {
+        try {
+          if (btn) btn.textContent = 'Uploading image...';
+          const up = await apiRequest('uploadChatMedia', {
+            base64Data: String(imageUrl).replace(/^data:.*?;base64,/, ''),
+            mimeType: 'image/jpeg',
+            fileName: window._pendingProductImage.name || 'product.jpg',
+            folderId: state.driveFolderId || ''
+          });
+          if (up && up.ok && up.imageUrl) imageUrl = up.imageUrl;
+        } catch (err) {}
+      }
+    }
+  }
+
   const payload = {
     id: id || undefined,
     companyId: state.user.companyId,
@@ -5880,6 +6206,13 @@ async function submitProduct(e, id) {
     name: document.getElementById('prd-name').value,
     category: document.getElementById('prd-cat').value,
     unit: document.getElementById('prd-unit').value,
+    cartonSize: document.getElementById('prd-carton').value.trim(),
+    imageUrl,
+    stockInDate: document.getElementById('prd-stock-in-date')?.value || getLocalDateStr(),
+    expiryDate: document.getElementById('prd-expiry-date')?.value || '',
+    warehouse: document.getElementById('prd-warehouse')?.value || '',
+    location: document.getElementById('prd-location')?.value || '',
+    actorName: state.user ? state.user.name : 'System',
     reorderLevel: document.getElementById('prd-reorder').value,
     cost: document.getElementById('prd-cost').value,
     price: document.getElementById('prd-price').value,
@@ -5887,7 +6220,9 @@ async function submitProduct(e, id) {
     status: 'Active'
   };
   const res = await apiRequest('saveProduct', payload);
+  if (btn) { btn.disabled = false; btn.textContent = 'Save Product'; }
   if (res.ok) {
+    window._pendingProductImage = null;
     if (id) {
       const idx = state.products.findIndex(x => x.id === id);
       if (idx >= 0) state.products[idx] = res.product;
@@ -5905,29 +6240,49 @@ async function submitProduct(e, id) {
 // 6. STOCK CONTROLLER
 // ==========================================
 
+function setStockTab(tab) {
+  state.stockTab = tab;
+  renderCurrentPage();
+}
+
+function getCycleCountStore() {
+  const cid = state.user ? (state.user.companyId || 'default') : 'default';
+  try {
+    const raw = localStorage.getItem('sc_cycle_counts_' + cid);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') return parsed;
+    }
+  } catch (e) {}
+  return { nextRoundNumber: 1, nextCountDate: '', nextCategory: 'All', activeRound: null, history: [] };
+}
+
+function saveCycleCountStore(store) {
+  const cid = state.user ? (state.user.companyId || 'default') : 'default';
+  try { localStorage.setItem('sc_cycle_counts_' + cid, JSON.stringify(store)); } catch (e) {}
+}
+
 function renderStockController() {
   const lowStock = state.products.filter(p => Number(p.stock) <= Number(p.reorderLevel));
-  return `
-    ${lowStock.length ? `
-      <div class="card" style="border-color:var(--warning); background:var(--warning-soft);">
-        <strong>⚠ Low Stock Alert (${lowStock.length} items):</strong>
-        ${lowStock.map(p => `<span class="badge badge-red" style="margin-left:6px;">${escapeHtml(p.name)}: ${p.stock} left</span>`).join('')}
-      </div>
-    ` : ''}
+  const activeTab = state.stockTab || 'levels';
+  const ccStore = getCycleCountStore();
+  const activeRound = ccStore.activeRound;
 
-    <div class="grid-2">
+  let contentHtml = '';
+  if (activeTab === 'levels') {
+    contentHtml = `
       <div class="card">
         <div class="card-header">
-          <div class="card-title">Current Inventory Levels</div>
+          <div class="card-title">Current Inventory Levels (${state.products.length})</div>
           <button class="btn btn-primary btn-sm" onclick="openStockMovementModal()">+ Stock In / Out</button>
         </div>
         <div class="table-wrap">
           <table>
             <thead><tr><th>Product</th><th>Stock</th><th>Reorder</th><th>Quick Action</th></tr></thead>
             <tbody>
-              ${state.products.map(p => `
+              ${state.products.length === 0 ? '<tr><td colspan="4" class="muted">No products found.</td></tr>' : state.products.map(p => `
                 <tr>
-                  <td><strong>${escapeHtml(p.name)}</strong><div class="muted">${escapeHtml(p.sku)}</div></td>
+                  <td><strong>${escapeHtml(p.name)}</strong><div class="muted">${escapeHtml(p.sku)} • ${escapeHtml(p.category || 'General')}</div></td>
                   <td><span class="badge ${Number(p.stock) <= Number(p.reorderLevel) ? 'badge-red' : 'badge-green'}">${p.stock} ${escapeHtml(p.unit)}</span></td>
                   <td>${p.reorderLevel}</td>
                   <td><button class="btn btn-secondary btn-sm" onclick="openStockMovementModal('${p.id}')">Adjust</button></td>
@@ -5937,14 +6292,16 @@ function renderStockController() {
           </table>
         </div>
       </div>
-
+    `;
+  } else if (activeTab === 'ledger') {
+    contentHtml = `
       <div class="card">
-        <div class="card-header"><div class="card-title">Stock Movement Ledger</div></div>
+        <div class="card-header"><div class="card-title">Stock Movement Ledger (${state.stockMovements.length})</div></div>
         <div class="table-wrap">
           <table>
             <thead><tr><th>Time</th><th>Product</th><th>Type</th><th>Qty</th><th>Stock</th><th>Reason</th></tr></thead>
             <tbody>
-              ${[...state.stockMovements].reverse().slice(0, 15).map(m => `
+              ${state.stockMovements.length === 0 ? '<tr><td colspan="6" class="muted">No stock movements recorded yet.</td></tr>' : [...state.stockMovements].reverse().slice(0, 50).map(m => `
                 <tr>
                   <td class="muted">${formatTime(m.createdAt)}</td>
                   <td>${escapeHtml(m.productName)}</td>
@@ -5958,8 +6315,316 @@ function renderStockController() {
           </table>
         </div>
       </div>
+    `;
+  } else if (activeTab === 'cycle') {
+    const cats = ['All', ...getProductCategories()];
+    const q = String(state.cycleCountSearch || '').trim().toLowerCase();
+    const countedCount = activeRound ? activeRound.items.filter(it => it.countedQty !== '' && it.countedQty !== null && it.countedQty !== undefined).length : 0;
+    const filteredItems = activeRound
+      ? activeRound.items.filter(it => !q || String(it.name || '').toLowerCase().includes(q) || String(it.sku || '').toLowerCase().includes(q))
+      : [];
+
+    contentHtml = `
+      <div class="card">
+        <div class="card-header" style="flex-wrap:wrap;gap:10px;">
+          <div>
+            <div class="card-title">Cycle Count — ${activeRound ? `Round #${activeRound.roundNumber} (In Progress)` : `Next: Round #${ccStore.nextRoundNumber || 1}`}</div>
+            <div class="muted">${activeRound ? `Started by ${escapeHtml(activeRound.startedBy)} • ${formatTime(activeRound.startedAt)} • Counted ${countedCount} / ${activeRound.items.length}` : 'Set next round date/category and start physical quantity counting'}</div>
+          </div>
+          ${!activeRound ? `
+            <button type="button" class="btn btn-primary btn-sm" onclick="startCycleCountRound()">▶ Start Count (Round #${ccStore.nextRoundNumber || 1})</button>
+          ` : `
+            <div class="flex" style="gap:6px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-secondary btn-sm" onclick="saveCycleCountProgress()">💾 Save Progress</button>
+              <button type="button" class="btn btn-success btn-sm" onclick="completeCycleCountRound(true)">✅ Complete &amp; Apply Stock</button>
+              <button type="button" class="btn btn-ghost btn-sm" style="color:#dc2626;" onclick="cancelCycleCountRound()">✕ Cancel</button>
+            </div>
+          `}
+        </div>
+
+        <div style="background:var(--surface-alt);border:1px solid var(--border);border-radius:10px;padding:12px;margin-bottom:14px;">
+          <div style="font-size:12px;font-weight:700;color:#0f172a;margin-bottom:8px;">📅 Set Data Count for Next Round</div>
+          <div class="flex" style="gap:10px;flex-wrap:wrap;align-items:flex-end;">
+            <div class="form-group" style="margin-bottom:0;min-width:170px;">
+              <label style="font-size:11.5px;">Next Count Date</label>
+              <input type="date" id="cc-next-date" value="${escapeHtml(ccStore.nextCountDate || '')}" />
+            </div>
+            <div class="form-group" style="margin-bottom:0;min-width:170px;">
+              <label style="font-size:11.5px;">Category Scope</label>
+              <select id="cc-next-cat">
+                ${cats.map(c => `<option value="${escapeHtml(c)}" ${(ccStore.nextCategory || 'All') === c ? 'selected' : ''}>${escapeHtml(c)}</option>`).join('')}
+              </select>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="saveCycleCountSchedule()">💾 Save Next Round</button>
+          </div>
+        </div>
+
+        ${activeRound ? `
+          <div class="flex-between" style="margin-bottom:10px;gap:8px;flex-wrap:wrap;">
+            <input type="text" id="cc-search-input" value="${escapeHtml(state.cycleCountSearch || '')}" oninput="state.cycleCountSearch=this.value;renderCurrentPage();" placeholder="🔍 Search SKU or product..." style="padding:7px 11px;border:1px solid var(--border);border-radius:8px;font-size:13px;min-width:220px;" />
+            <span class="badge badge-blue">Counted: ${countedCount} / ${activeRound.items.length}</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Product</th><th>System Qty</th><th>Counted Qty</th><th>Diff</th><th>Note</th></tr>
+              </thead>
+              <tbody>
+                ${filteredItems.length === 0 ? '<tr><td colspan="5" class="muted">No matching products.</td></tr>' : filteredItems.map(it => {
+                  const hasVal = it.countedQty !== '' && it.countedQty !== null && it.countedQty !== undefined;
+                  const diff = hasVal ? Number(it.countedQty) - Number(it.systemQty) : null;
+                  const diffHtml = diff === null
+                    ? '<span class="muted">-</span>'
+                    : diff === 0
+                      ? '<span class="badge badge-green">0</span>'
+                      : diff > 0
+                        ? `<span class="badge badge-blue">+${diff}</span>`
+                        : `<span class="badge badge-red">${diff}</span>`;
+                  return `
+                    <tr>
+                      <td><strong>${escapeHtml(it.name)}</strong><div class="muted">${escapeHtml(it.sku)} • ${escapeHtml(it.category || 'General')}</div></td>
+                      <td><strong>${it.systemQty}</strong> ${escapeHtml(it.unit)}</td>
+                      <td>
+                        <input type="number" min="0" step="1" value="${hasVal ? escapeHtml(String(it.countedQty)) : ''}" placeholder="Qty..."
+                          oninput="updateCycleCountItem('${it.productId}', 'countedQty', this.value)"
+                          style="width:90px;padding:5px 8px;border:1px solid var(--border);border-radius:8px;font-size:13px;font-weight:700;" />
+                      </td>
+                      <td id="cc-diff-${it.productId}">${diffHtml}</td>
+                      <td>
+                        <input type="text" value="${escapeHtml(it.note || '')}" placeholder="Note..."
+                          oninput="updateCycleCountItem('${it.productId}', 'note', this.value)"
+                          style="width:140px;padding:5px 8px;border:1px solid var(--border);border-radius:8px;font-size:12.5px;" />
+                      </td>
+                    </tr>
+                  `;
+                }).join('')}
+              </tbody>
+            </table>
+          </div>
+        ` : ''}
+      </div>
+
+      <div class="card">
+        <div class="card-header"><div class="card-title">Past Cycle Count Rounds (${(ccStore.history || []).length})</div></div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Round</th><th>Completed</th><th>Staff</th><th>Counted</th><th>Next Round Date</th><th>Action</th></tr></thead>
+            <tbody>
+              ${(ccStore.history || []).length === 0 ? '<tr><td colspan="6" class="muted">No completed cycle counts yet.</td></tr>' : [...ccStore.history].reverse().map(h => `
+                <tr>
+                  <td><strong>Round #${h.roundNumber}</strong></td>
+                  <td class="muted">${formatTime(h.completedAt)}</td>
+                  <td>${escapeHtml(h.completedBy || h.startedBy)}</td>
+                  <td><span class="badge badge-green">${h.countedItems} / ${h.totalItems}</span></td>
+                  <td>${escapeHtml(h.nextCountDate || '-')}</td>
+                  <td><button type="button" class="btn btn-secondary btn-sm" onclick="viewCycleCountHistory('${h.id}')">View</button></td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }
+
+  return `
+    ${lowStock.length ? `
+      <div class="card" style="border-color:var(--warning); background:var(--warning-soft);margin-bottom:14px;">
+        <strong>⚠ Low Stock Alert (${lowStock.length} items):</strong>
+        ${lowStock.map(p => `<span class="badge badge-red" style="margin-left:6px;">${escapeHtml(p.name)}: ${p.stock} left</span>`).join('')}
+      </div>
+    ` : ''}
+
+    <div class="settings-layout">
+      <div class="card settings-menu">
+        <button type="button" class="settings-menu-btn ${activeTab === 'levels' ? 'active' : ''}" onclick="setStockTab('levels')">
+          <span>📦</span><span>Inventory Levels</span>
+        </button>
+        <button type="button" class="settings-menu-btn ${activeTab === 'ledger' ? 'active' : ''}" onclick="setStockTab('ledger')">
+          <span>📒</span><span>Movement Ledger</span>
+        </button>
+        <button type="button" class="settings-menu-btn ${activeTab === 'cycle' ? 'active' : ''}" onclick="setStockTab('cycle')">
+          <span>📋</span><span>Cycle Count</span>
+        </button>
+      </div>
+      <div>
+        ${contentHtml}
+      </div>
     </div>
   `;
+}
+
+function saveCycleCountSchedule() {
+  const store = getCycleCountStore();
+  store.nextCountDate = document.getElementById('cc-next-date')?.value || '';
+  store.nextCategory = document.getElementById('cc-next-cat')?.value || 'All';
+  if (store.activeRound) store.activeRound.nextCountDate = store.nextCountDate;
+  saveCycleCountStore(store);
+  showToast('Next round count schedule saved!', 'success');
+}
+
+function startCycleCountRound() {
+  const store = getCycleCountStore();
+  if (store.activeRound) return;
+  const nextDate = document.getElementById('cc-next-date')?.value || store.nextCountDate || '';
+  const catScope = document.getElementById('cc-next-cat')?.value || store.nextCategory || 'All';
+  store.nextCountDate = nextDate;
+  store.nextCategory = catScope;
+
+  const targetProducts = state.products.filter(p => catScope === 'All' || (p.category || 'General') === catScope);
+  if (targetProducts.length === 0) {
+    return showToast('No products found for the selected category.', 'error');
+  }
+  store.activeRound = {
+    id: 'cc_' + Date.now(),
+    roundNumber: store.nextRoundNumber || 1,
+    startedBy: state.user ? state.user.name : 'Staff',
+    startedAt: new Date().toISOString(),
+    nextCountDate: nextDate,
+    category: catScope,
+    items: targetProducts.map(p => ({
+      productId: p.id,
+      sku: p.sku,
+      name: p.name,
+      unit: p.unit || 'pcs',
+      category: p.category || 'General',
+      systemQty: Number(p.stock || 0),
+      countedQty: '',
+      note: ''
+    }))
+  };
+  saveCycleCountStore(store);
+  renderCurrentPage();
+  showToast(`Cycle Count Round #${store.activeRound.roundNumber} started!`, 'success');
+}
+
+function updateCycleCountItem(productId, field, value) {
+  const store = getCycleCountStore();
+  if (!store.activeRound) return;
+  const item = store.activeRound.items.find(x => x.productId === productId);
+  if (!item) return;
+  item[field] = value;
+  saveCycleCountStore(store);
+  if (field === 'countedQty') {
+    const cell = document.getElementById('cc-diff-' + productId);
+    if (cell) {
+      if (value === '' || value === null) {
+        cell.innerHTML = '<span class="muted">-</span>';
+      } else {
+        const diff = Number(value) - Number(item.systemQty);
+        cell.innerHTML = diff === 0
+          ? '<span class="badge badge-green">0</span>'
+          : diff > 0
+            ? `<span class="badge badge-blue">+${diff}</span>`
+            : `<span class="badge badge-red">${diff}</span>`;
+      }
+    }
+  }
+}
+
+function saveCycleCountProgress() {
+  const store = getCycleCountStore();
+  if (!store.activeRound) return;
+  store.nextCountDate = document.getElementById('cc-next-date')?.value || store.nextCountDate || '';
+  store.activeRound.nextCountDate = store.nextCountDate;
+  saveCycleCountStore(store);
+  showToast('Cycle count progress saved!', 'success');
+}
+
+function cancelCycleCountRound() {
+  if (!confirm('Cancel current cycle count round?')) return;
+  const store = getCycleCountStore();
+  store.activeRound = null;
+  saveCycleCountStore(store);
+  renderCurrentPage();
+}
+
+async function completeCycleCountRound(applyStock = true) {
+  const store = getCycleCountStore();
+  const round = store.activeRound;
+  if (!round) return;
+  const countedItems = round.items.filter(it => it.countedQty !== '' && it.countedQty !== null && it.countedQty !== undefined);
+  if (countedItems.length === 0) {
+    return showToast('Please enter at least one counted quantity before completing.', 'error');
+  }
+  const nextDate = document.getElementById('cc-next-date')?.value || round.nextCountDate || '';
+
+  if (applyStock) {
+    for (const it of countedItems) {
+      const newQty = Number(it.countedQty);
+      if (newQty !== Number(it.systemQty)) {
+        try {
+          const res = await apiRequest('recordStockMovement', {
+            companyId: state.user.companyId,
+            productId: it.productId,
+            type: 'ADJUST',
+            qty: newQty,
+            reason: `Cycle Count Round #${round.roundNumber}${it.note ? ' — ' + it.note : ''}`,
+            actorName: state.user.name
+          });
+          if (res && res.ok) {
+            const idx = state.products.findIndex(p => p.id === res.product.id);
+            if (idx >= 0) state.products[idx] = res.product;
+            state.stockMovements.push(res.movement);
+          }
+        } catch (err) {}
+      }
+    }
+  }
+
+  store.history = store.history || [];
+  store.history.push({
+    id: round.id,
+    roundNumber: round.roundNumber,
+    startedBy: round.startedBy,
+    startedAt: round.startedAt,
+    completedBy: state.user ? state.user.name : 'Staff',
+    completedAt: new Date().toISOString(),
+    nextCountDate: nextDate,
+    category: round.category || 'All',
+    totalItems: round.items.length,
+    countedItems: countedItems.length,
+    items: round.items
+  });
+  store.nextRoundNumber = Number(round.roundNumber || 1) + 1;
+  store.nextCountDate = nextDate;
+  store.activeRound = null;
+  saveCycleCountStore(store);
+  saveLocalCache();
+  updateBadges();
+  renderCurrentPage();
+  showToast(`Cycle Count Round #${round.roundNumber} completed!`, 'success');
+}
+
+function viewCycleCountHistory(roundId) {
+  const store = getCycleCountStore();
+  const h = (store.history || []).find(x => x.id === roundId);
+  if (!h) return;
+  openModal(`Cycle Count — Round #${h.roundNumber}`, `
+    <div style="margin-bottom:10px;" class="muted">
+      Completed by <strong>${escapeHtml(h.completedBy || h.startedBy)}</strong> • ${formatTime(h.completedAt)} • Next Round Date: <strong>${escapeHtml(h.nextCountDate || '-')}</strong>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Product</th><th>System</th><th>Counted</th><th>Diff</th><th>Note</th></tr></thead>
+        <tbody>
+          ${(h.items || []).map(it => {
+            const hasVal = it.countedQty !== '' && it.countedQty !== null && it.countedQty !== undefined;
+            const diff = hasVal ? Number(it.countedQty) - Number(it.systemQty) : null;
+            return `
+              <tr>
+                <td><strong>${escapeHtml(it.name)}</strong><div class="muted">${escapeHtml(it.sku)}</div></td>
+                <td>${it.systemQty} ${escapeHtml(it.unit)}</td>
+                <td><strong>${hasVal ? it.countedQty : '-'}</strong></td>
+                <td>${diff === null ? '-' : diff === 0 ? '<span class="badge badge-green">0</span>' : diff > 0 ? `<span class="badge badge-blue">+${diff}</span>` : `<span class="badge badge-red">${diff}</span>`}</td>
+                <td class="muted">${escapeHtml(it.note || '')}</td>
+              </tr>
+            `;
+          }).join('')}
+        </tbody>
+      </table>
+    </div>
+  `, true);
 }
 
 function openStockMovementModal(productId = '') {
@@ -6080,6 +6745,22 @@ function renderOrderStageAction(o) {
   }
 }
 
+function renderOrderProductOptions(query = '') {
+  const q = String(query || '').trim().toLowerCase();
+  const list = state.products.filter(p =>
+    !q ||
+    String(p.sku || '').toLowerCase().includes(q) ||
+    String(p.name || '').toLowerCase().includes(q)
+  );
+  if (list.length === 0) return '<option value="">No matching products</option>';
+  return list.map(p => `<option value="${p.id}">[${escapeHtml(p.sku || '-')}] ${escapeHtml(p.name)} (${formatMoney(p.price)} | Stock: ${p.stock})</option>`).join('');
+}
+
+function filterOrderProducts(query) {
+  const sel = document.getElementById('ord-prod');
+  if (sel) sel.innerHTML = renderOrderProductOptions(query);
+}
+
 function openNewOrderModal() {
   openModal('Sale Start Order', `
     <form onsubmit="submitNewOrder(event)">
@@ -6090,9 +6771,10 @@ function openNewOrderModal() {
       <div class="form-group"><label>Delivery Address</label><input type="text" id="ord-addr" required /></div>
       <div class="form-group">
         <label>Select Product</label>
+        <input type="text" id="ord-prod-filter" oninput="filterOrderProducts(this.value)" placeholder="🔍 Type SKU code or product name to filter..." style="margin-bottom:6px;" />
         <div class="flex">
           <select id="ord-prod" style="flex:2;">
-            ${state.products.map(p => `<option value="${p.id}">${escapeHtml(p.name)} (${formatMoney(p.price)} | Stock: ${p.stock})</option>`).join('')}
+            ${renderOrderProductOptions('')}
           </select>
           <input type="number" id="ord-qty" value="1" min="1" style="width:80px;" />
           <button type="button" class="btn btn-secondary btn-sm" onclick="addOrderLineItem()">+ Add</button>
@@ -6101,8 +6783,60 @@ function openNewOrderModal() {
       <div id="ord-items-preview" class="mb-2 muted">No items added yet.</div>
       <button type="submit" class="btn btn-primary btn-full">Submit Order → Account Check</button>
     </form>
-  `);
+  `, false, true);
   window._draftOrderItems = [];
+}
+
+function renderDraftOrderItems() {
+  const box = document.getElementById('ord-items-preview');
+  if (!box) return;
+  const items = window._draftOrderItems || [];
+  if (items.length === 0) {
+    box.className = 'mb-2 muted';
+    box.innerHTML = 'No items added yet.';
+    return;
+  }
+  box.className = 'mb-2';
+  const total = items.reduce((s, i) => s + i.qty * i.price, 0);
+  box.innerHTML = `
+    <div style="border:1px solid var(--border);border-radius:10px;overflow:hidden;background:#fff;">
+      <table style="width:100%;border-collapse:collapse;font-size:13px;">
+        <thead>
+          <tr style="background:var(--surface-alt);border-bottom:1px solid var(--border);">
+            <th style="text-align:left;padding:7px 10px;font-size:11px;color:#475569;">ITEM</th>
+            <th style="text-align:center;padding:7px 8px;font-size:11px;color:#475569;">QTY</th>
+            <th style="text-align:right;padding:7px 10px;font-size:11px;color:#475569;">TOTAL</th>
+            <th style="width:32px;"></th>
+          </tr>
+        </thead>
+        <tbody>
+          ${items.map((i, idx) => `
+            <tr style="border-bottom:1px solid var(--border);">
+              <td style="padding:8px 10px;color:#0f172a;font-weight:700;">
+                <span style="font-family:monospace;font-size:11.5px;background:#f1f5f9;padding:1px 5px;border-radius:4px;margin-right:4px;color:#0f172a;">${escapeHtml(i.sku || '-')}</span>
+                ${escapeHtml(i.name)}
+              </td>
+              <td style="padding:8px;text-align:center;color:#0f172a;font-weight:700;white-space:nowrap;">${i.qty} × ${formatMoney(i.price)}</td>
+              <td style="padding:8px 10px;text-align:right;color:#0f172a;font-weight:700;white-space:nowrap;">${formatMoney(i.qty * i.price)}</td>
+              <td style="padding:4px;text-align:center;">
+                <button type="button" onclick="removeOrderLineItem(${idx})" style="border:none;background:transparent;color:#dc2626;font-weight:800;cursor:pointer;font-size:14px;" title="Remove">×</button>
+              </td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;background:#f8fafc;color:#0f172a;font-weight:800;font-size:14px;">
+        <span>Total (${items.length} item${items.length > 1 ? 's' : ''})</span>
+        <span>${formatMoney(total)}</span>
+      </div>
+    </div>
+  `;
+}
+
+function removeOrderLineItem(idx) {
+  if (!window._draftOrderItems) return;
+  window._draftOrderItems.splice(idx, 1);
+  renderDraftOrderItems();
 }
 
 function addOrderLineItem() {
@@ -6110,11 +6844,14 @@ function addOrderLineItem() {
   const qty = Number(document.getElementById('ord-qty').value || 1);
   const p = state.products.find(x => x.id === pid);
   if (!p) return;
-  window._draftOrderItems.push({ productId: p.id, name: p.name, qty, price: Number(p.price) });
-  const total = window._draftOrderItems.reduce((s, i) => s + i.qty * i.price, 0);
-  document.getElementById('ord-items-preview').innerHTML = window._draftOrderItems.map(i =>
-    `<div>• ${escapeHtml(i.name)} × ${i.qty} = ${formatMoney(i.qty * i.price)}</div>`
-  ).join('') + `<strong class="mt-1" style="display:block;color:var(--text);">Total: ${formatMoney(total)}</strong>`;
+  window._draftOrderItems = window._draftOrderItems || [];
+  const existing = window._draftOrderItems.find(x => x.productId === p.id);
+  if (existing) {
+    existing.qty += qty;
+  } else {
+    window._draftOrderItems.push({ productId: p.id, sku: p.sku || '', name: p.name, qty, price: Number(p.price) });
+  }
+  renderDraftOrderItems();
 }
 
 async function submitNewOrder(e) {
@@ -7517,7 +8254,8 @@ function resetDemoData() {
   if (state.user) syncFromBackend(false);
 }
 
-function openModal(title, bodyHtml, isFull = false) {
+function openModal(title, bodyHtml, isFull = false, lockBackdrop = false) {
+  window._modalLockBackdrop = Boolean(lockBackdrop);
   document.getElementById('modal-title').textContent = title;
   document.getElementById('modal-body').innerHTML = bodyHtml;
   const modalEl = document.querySelector('#modal-backdrop .modal');
@@ -7529,7 +8267,9 @@ function openModal(title, bodyHtml, isFull = false) {
 }
 
 function closeModal(e) {
+  if (e && window._modalLockBackdrop) return;
   if (e && e.target !== document.getElementById('modal-backdrop')) return;
+  window._modalLockBackdrop = false;
   const modalEl = document.querySelector('#modal-backdrop .modal');
   if (modalEl) modalEl.classList.remove('modal-full', 'modal-fullscreen');
   const bodyEl = document.getElementById('modal-body');

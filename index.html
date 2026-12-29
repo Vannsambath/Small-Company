@@ -7,10 +7,10 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <title>Small Company — Operations & Google Sheets ERP</title>
-  <link rel="manifest" href="manifest.webmanifest?v=1.72.0" />
+  <link rel="manifest" href="manifest.webmanifest?v=1.85.0" />
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png" />
   <link rel="apple-touch-icon" href="icon-192.png" />
-  <link rel="stylesheet" href="styles.css?v=1.72.0" />
+  <link rel="stylesheet" href="styles.css?v=1.85.0" />
 </head>
 <body>
   <!-- Toast Notifications -->
@@ -163,6 +163,9 @@
         <button class="nav-item" data-page="delivery" onclick="navigate('delivery')">
           <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="12" height="10" rx="2"/><path d="M14 9h4l3 3v4h-7V9z"/><circle cx="6.5" cy="18" r="2"/><circle cx="17.5" cy="18" r="2"/></svg></span><span>Delivery &amp; POD</span>
         </button>
+        <button class="nav-item" data-page="warehouses" onclick="navigate('warehouses')">
+          <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg></span><span>Warehouse Location</span>
+        </button>
         <div class="nav-divider">Administration</div>
         <button class="nav-item hidden" id="nav-company" data-page="company" onclick="navigate('company')">
           <span class="nav-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M9 8h2m4 0h-2m-4 4h2m4 0h-2m-3 9v-4h2v4"/></svg></span><span>Company &amp; Invites</span>
@@ -214,7 +217,7 @@
     </div>
   </div>
 
-  <script src="code-template.js?v=1.72.0"></script>
-  <script src="app.js?v=1.72.0"></script>
+  <script src="code-template.js?v=1.85.0"></script>
+  <script src="app.js?v=1.85.0"></script>
 </body>
 </html>

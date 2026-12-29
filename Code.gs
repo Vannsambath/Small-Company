@@ -41,7 +41,7 @@ const HEADERS = {
   Messages: ['id', 'companyId', 'roomId', 'senderId', 'senderName', 'senderRole', 'text', 'seenByJson', 'createdAt'],
   Tasks: ['id', 'companyId', 'title', 'description', 'assigneeId', 'assigneeName', 'department', 'priority', 'status', 'dueDate', 'createdBy', 'createdAt'],
   Approvals: ['id', 'companyId', 'type', 'title', 'amount', 'description', 'requesterId', 'requesterName', 'approverId', 'approverName', 'status', 'comment', 'createdAt', 'updatedAt'],
-  Products: ['id', 'companyId', 'sku', 'name', 'category', 'unit', 'price', 'cost', 'stock', 'reorderLevel', 'status', 'updatedAt'],
+  Products: ['id', 'companyId', 'sku', 'name', 'category', 'unit', 'price', 'cost', 'stock', 'reorderLevel', 'status', 'updatedAt', 'cartonSize', 'imageUrl', 'stockInDate', 'expiryDate', 'warehouse', 'location'],
   StockMovements: ['id', 'companyId', 'productId', 'productName', 'type', 'qty', 'previousStock', 'newStock', 'reason', 'referenceId', 'actorName', 'createdAt'],
   SaleOrders: ['id', 'companyId', 'orderNo', 'customerName', 'customerPhone', 'customerAddress', 'itemsJson', 'totalAmount', 'stage', 'stageHistoryJson', 'routeInfo', 'driverId', 'driverName', 'podJson', 'createdBy', 'createdAt', 'updatedAt'],
   Deliveries: ['id', 'companyId', 'orderId', 'orderNo', 'customerName', 'customerPhone', 'customerAddress', 'routeInfo', 'driverId', 'driverName', 'status', 'startedAt', 'completedAt', 'podRecipient', 'podNotes', 'podSignature', 'updatedAt'],
@@ -1139,6 +1139,14 @@ function decideApproval(data) {
 // ==========================================
 
 function saveProduct(data) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = ss.getSheetByName(SHEETS.PRODUCTS);
+  if (sheet) {
+    const hdrs = HEADERS.Products;
+    if (sheet.getLastColumn() < hdrs.length) {
+      sheet.getRange(1, 1, 1, hdrs.length).setValues([hdrs]);
+    }
+  }
   const products = getSheetRows(SHEETS.PRODUCTS);
   const existing = data.id ? products.find(function(p) { return p.id === data.id; }) : null;
   const now = new Date().toISOString();
@@ -1151,6 +1159,12 @@ function saveProduct(data) {
     existing.cost = Number(data.cost || 0);
     existing.reorderLevel = Number(data.reorderLevel || 5);
     existing.status = data.status || 'Active';
+    existing.cartonSize = data.cartonSize !== undefined ? data.cartonSize : (existing.cartonSize || '');
+    existing.imageUrl = data.imageUrl !== undefined ? data.imageUrl : (existing.imageUrl || '');
+    existing.stockInDate = data.stockInDate !== undefined ? data.stockInDate : (existing.stockInDate || '');
+    existing.expiryDate = data.expiryDate !== undefined ? data.expiryDate : (existing.expiryDate || '');
+    existing.warehouse = data.warehouse !== undefined ? data.warehouse : (existing.warehouse || '');
+    existing.location = data.location !== undefined ? data.location : (existing.location || '');
     existing.updatedAt = now;
     updateRowObj(SHEETS.PRODUCTS, existing._row, existing);
     return { ok: true, product: existing };
@@ -1167,9 +1181,31 @@ function saveProduct(data) {
     stock: Number(data.stock || 0),
     reorderLevel: Number(data.reorderLevel || 5),
     status: data.status || 'Active',
-    updatedAt: now
+    updatedAt: now,
+    cartonSize: data.cartonSize || '',
+    imageUrl: data.imageUrl || '',
+    stockInDate: data.stockInDate || now.slice(0, 10),
+    expiryDate: data.expiryDate || '',
+    warehouse: data.warehouse || '',
+    location: data.location || ''
   };
   appendRowObj(SHEETS.PRODUCTS, prod);
+  if (Number(prod.stock) > 0) {
+    appendRowObj(SHEETS.STOCK_MOVEMENTS, {
+      id: genId('stk'),
+      companyId: data.companyId,
+      productId: prod.id,
+      productName: prod.name,
+      type: 'IN',
+      qty: Number(prod.stock),
+      previousStock: 0,
+      newStock: Number(prod.stock),
+      reason: 'Opening Stock (' + prod.stockInDate + ')',
+      referenceId: '',
+      actorName: data.actorName || 'System',
+      createdAt: now
+    });
+  }
   return { ok: true, product: prod };
 }
 
