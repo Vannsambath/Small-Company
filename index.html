@@ -7,10 +7,10 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <title>Small Company — Operations & Google Sheets ERP</title>
-  <link rel="manifest" href="manifest.webmanifest?v=1.106.0" />
+  <link rel="manifest" href="manifest.webmanifest?v=1.107.0" />
   <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png" />
   <link rel="apple-touch-icon" href="icon-192.png" />
-  <link rel="stylesheet" href="styles.css?v=1.106.0" />
+  <link rel="stylesheet" href="styles.css?v=1.107.0" />
 </head>
 <body>
   <!-- Toast Notifications -->
@@ -208,16 +208,20 @@
       </div>
       <nav id="driver-bottom-nav" class="driver-bottom-nav hidden">
         <button type="button" class="driver-bnav-btn" data-page="delivery" onclick="navigate('delivery')">
-          <span>🚚</span><span>Delivery</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="12" height="10" rx="2"/><path d="M14 9h4l3 3v4h-7V9z"/><circle cx="6.5" cy="18" r="2"/><circle cx="17.5" cy="18" r="2"/></svg>
+          <span>Delivery</span>
         </button>
         <button type="button" class="driver-bnav-btn" data-page="driver-pay" onclick="navigate('driver-pay')">
-          <span>💵</span><span>Pay</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6 9h.01M18 15h.01"/></svg>
+          <span>Pay</span>
         </button>
         <button type="button" class="driver-bnav-btn" data-page="chat" onclick="navigate('chat')">
-          <span>💬</span><span>Chat</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8.5 8.5 0 0 1-8.5 8.5c-1.5 0-2.9-.38-4.12-1.06L3 21l1.56-5.38A8.5 8.5 0 1 1 21 12z"/></svg>
+          <span>Chat</span>
         </button>
         <button type="button" class="driver-bnav-btn" data-page="attendance" onclick="navigate('attendance')">
-          <span>🕒</span><span>Attendance</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>
+          <span>Attendance</span>
         </button>
       </nav>
     </main>
@@ -234,7 +238,7 @@
     </div>
   </div>
 
-  <script src="code-template.js?v=1.106.0"></script>
-  <script src="app.js?v=1.106.0"></script>
+  <script src="code-template.js?v=1.107.0"></script>
+  <script src="app.js?v=1.107.0"></script>
 </body>
 </html>

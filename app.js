@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.106.0';
-const APP_UPDATED_AT = '2026-12-29 15:00';
+const APP_VERSION = 'v1.107.0';
+const APP_UPDATED_AT = '2026-12-29 15:02';
 
 function canStartSaleOrder() {
   const r = String(state.user?.role || '').trim().toLowerCase();

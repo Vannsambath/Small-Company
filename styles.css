@@ -723,6 +723,6 @@ tr:hover td { background: #fafbfd; }
     color: var(--text-muted);
     cursor: pointer;
   }
-  .driver-bnav-btn span:first-child { font-size: 19px; line-height: 1; }
+  .driver-bnav-btn svg { width: 20px; height: 20px; display: block; }
   .driver-bnav-btn.active { color: var(--primary); font-weight: 700; }
 }
