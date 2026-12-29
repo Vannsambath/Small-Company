@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.128.0';
-const APP_UPDATED_AT = '2026-12-29 21:59';
+const APP_VERSION = 'v1.131.0';
+const APP_UPDATED_AT = '2026-12-29 22:13';
 
 function canStartSaleOrder() {
   const r = String(state.user?.role || '').trim().toLowerCase();
@@ -3745,7 +3745,41 @@ function getVisibleWorkTasks() {
   });
 
   const combined = [...virtualOrderTasks, ...baseTasks];
-  return combined.filter(t => {
+  const orderTaskMap = new Map();
+  combined.forEach(t => {
+    const m = String(t.description || '').match(/\[OrderId:([^\]]+)\]/);
+    if (!m) return;
+    const oid = m[1];
+    const ord = (state.saleOrders || []).find(x => x.id === oid);
+    const curStage = ord ? ord.stage : '';
+    const stgM = String(t.description || '').match(/\[OrderStage:([^\]]+)\]/);
+    const tStage = stgM ? stgM[1] : '';
+    const score = (curStage && curStage !== 'Completed' && tStage === curStage ? 10 : 0) +
+      (t.status !== 'Completed' ? 5 : 0) +
+      (tStage === 'POD' ? 2 : 0);
+    const prev = orderTaskMap.get(oid);
+    if (!prev || score > prev.score) {
+      orderTaskMap.set(oid, { task: t, score });
+    }
+  });
+  const deduped = [];
+  const emittedOrderIds = new Set();
+  combined.forEach(t => {
+    const m = String(t.description || '').match(/\[OrderId:([^\]]+)\]/);
+    if (!m) {
+      deduped.push(t);
+      return;
+    }
+    const oid = m[1];
+    if (emittedOrderIds.has(oid)) return;
+    const chosen = orderTaskMap.get(oid)?.task;
+    if (chosen && chosen.id === t.id) {
+      emittedOrderIds.add(oid);
+      deduped.push(t);
+    }
+  });
+
+  return deduped.filter(t => {
     if (isAdmin) return true;
     if (t.assigneeId && t.assigneeId === meId) return true;
     if (String(t.createdBy || '').trim().toLowerCase() === meName) return true;
@@ -8380,6 +8414,9 @@ async function submitLogisticsDraftRoute(draftId) {
 async function returnOrderToLogisticsRoute(orderId) {
   const o = state.saleOrders.find(x => x.id === orderId);
   if (!o) return;
+  if (o.stage === 'Completed') {
+    return showToast('Delivered orders are completed and cannot be returned.', 'error');
+  }
   const res = await apiRequest('advanceSaleOrder', {
     orderId,
     completedStage: o.stage,
@@ -8936,7 +8973,7 @@ function renderDelivery() {
                     <td>
                       <div class="flex" style="gap:6px;flex-wrap:wrap;">
                         <button type="button" class="btn btn-secondary btn-sm" onclick="openDriverInvoiceModal('${o.id}')">📄 Invoice</button>
-                        <button type="button" class="btn btn-secondary btn-sm" onclick="openDriverReturnModal('${o.id}')">↩️ Return</button>
+                        ${o.stage !== 'Completed' ? `<button type="button" class="btn btn-secondary btn-sm" onclick="openDriverReturnModal('${o.id}')">↩️ Return</button>` : ''}
                         ${o.stage === 'DeliveryStart'
                           ? `<button type="button" class="btn btn-primary btn-sm" onclick="advanceOrderSimple('${o.id}','DeliveryStart','POD','Delivery started')">🚚 Start</button>`
                           : o.stage === 'POD'
@@ -8989,9 +9026,9 @@ function renderDelivery() {
               <div class="muted">📦 ${items.map(i => `${escapeHtml(i.name)} × ${i.qty}`).join(', ')}</div>
             </div>
 
-            <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:6px;">
+            <div style="display:grid;grid-template-columns:repeat(${o.stage === 'Completed' ? 2 : 3},1fr);gap:6px;">
               <button type="button" class="btn btn-secondary btn-sm" style="padding:8px 4px;font-size:12px;" onclick="openDriverInvoiceModal('${o.id}')">📄 Invoice</button>
-              <button type="button" class="btn btn-secondary btn-sm" style="padding:8px 4px;font-size:12px;" onclick="openDriverReturnModal('${o.id}')">↩️ Return</button>
+              ${o.stage !== 'Completed' ? `<button type="button" class="btn btn-secondary btn-sm" style="padding:8px 4px;font-size:12px;" onclick="openDriverReturnModal('${o.id}')">↩️ Return</button>` : ''}
               ${o.stage === 'DeliveryStart'
                 ? `<button type="button" class="btn btn-primary btn-sm" style="padding:8px 4px;font-size:12px;" onclick="advanceOrderSimple('${o.id}','DeliveryStart','POD','Driver started delivery')">🚚 Start</button>`
                 : o.stage === 'POD'
@@ -9083,7 +9120,7 @@ function renderDriverPaySummary() {
                     <td>
                       <div class="flex" style="gap:6px;flex-wrap:wrap;">
                         <button type="button" class="btn btn-secondary btn-sm" onclick="openDriverInvoiceModal('${o.id}')">📄 Invoice</button>
-                        <button type="button" class="btn btn-secondary btn-sm" onclick="openDriverReturnModal('${o.id}')">↩️ Return</button>
+                        ${o.stage !== 'Completed' ? `<button type="button" class="btn btn-secondary btn-sm" onclick="openDriverReturnModal('${o.id}')">↩️ Return</button>` : ''}
                         ${o.stage === 'DeliveryStart'
                           ? `<button type="button" class="btn btn-primary btn-sm" onclick="advanceOrderSimple('${o.id}','DeliveryStart','POD','Delivery started')">🚚 Start</button>`
                           : o.stage === 'POD'
@@ -9137,11 +9174,11 @@ function renderDriverPaySummary() {
             <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 0;border-bottom:1px solid var(--border);">
               <div style="min-width:0;">
                 <strong style="font-size:14px;color:#0f172a;">${escapeHtml(o.orderNo)} — ${escapeHtml(o.customerName)}</strong>
-                <div class="muted" style="font-size:11.5px;">Invoice: <strong>${formatMoney(o.totalAmount)}</strong> • Paid: <strong style="color:#16a34a;">${formatMoney(pAmt)}</strong> • Bal: <strong style="color:${bal > 0 ? '#dc2626' : '#16a34a'};">${formatMoney(bal)}</strong></div>
+                <div class="muted" style="font-size:11.5px;">Invoice: <strong>${formatMoney(o.totalAmount)}</strong> • Paid: <strong style="color:#16a34a;">${formatMoney(pAmt)}</strong> • Bal: <strong style="color:${bal > 0 ? '#dc2626' : '#16a34a'};">${formatMoney(bal)}</strong>${ex.payMethod ? ` • <strong>${escapeHtml(ex.payMethod)}</strong>` : ''}</div>
               </div>
               <div class="flex" style="gap:6px;flex-shrink:0;">
                 <button type="button" class="btn btn-secondary btn-sm" onclick="openDriverInvoiceModal('${o.id}')">📄</button>
-                <button type="button" class="btn btn-primary btn-sm" onclick="openDriverPayModal('${o.id}')">💵 Pay</button>
+                <button type="button" class="btn btn-primary btn-sm" onclick="openDriverPayModal('${o.id}')">✏️ Edit</button>
               </div>
             </div>
           `;
@@ -9205,6 +9242,9 @@ function openDriverInvoiceModal(orderId) {
 function openDriverReturnModal(orderId) {
   const o = state.saleOrders.find(x => x.id === orderId);
   if (!o) return;
+  if (o.stage === 'Completed') {
+    return showToast('Delivered orders are completed and locked — cannot return.', 'error');
+  }
   let items = [];
   try { items = JSON.parse(o.itemsJson || '[]'); } catch (e) {}
   openModal(`Return Item — ${o.orderNo}`, `
@@ -9232,6 +9272,9 @@ async function submitDriverReturn(e, orderId) {
   e.preventDefault();
   const o = state.saleOrders.find(x => x.id === orderId);
   if (!o) return;
+  if (o.stage === 'Completed') {
+    return showToast('Delivered orders are completed and locked — cannot return.', 'error');
+  }
   const pid = document.getElementById('drv-ret-prod').value;
   const qty = Number(document.getElementById('drv-ret-qty').value || 1);
   const reason = document.getElementById('drv-ret-reason').value.trim();
@@ -9262,26 +9305,28 @@ function openDriverPayModal(orderId) {
   const o = state.saleOrders.find(x => x.id === orderId);
   if (!o) return;
   const ex = getDriverOrderExtras()[o.id] || {};
-  const remaining = Math.max(0, Number(o.totalAmount || 0) - Number(ex.paidAmount || 0));
-  openModal(`Collect Payment — ${o.orderNo}`, `
+  const currentPaid = Number(ex.paidAmount || 0);
+  const remaining = Math.max(0, Number(o.totalAmount || 0) - currentPaid);
+  openModal(`Edit Payment Method — ${o.orderNo}`, `
     <form onsubmit="submitDriverPay(event, '${o.id}')">
       <div class="form-group">
-        <label>Order Total: <strong>${formatMoney(o.totalAmount)}</strong> • Remaining: <strong>${formatMoney(remaining)}</strong></label>
-        <input type="number" step="0.01" min="0.01" id="drv-pay-amt" value="${remaining.toFixed(2)}" required />
+        <label>Order Total: <strong>${formatMoney(o.totalAmount)}</strong> • Balance: <strong>${formatMoney(remaining)}</strong></label>
+        <input type="number" step="0.01" min="0" id="drv-pay-amt" value="${(currentPaid > 0 ? currentPaid : remaining).toFixed(2)}" required />
       </div>
       <div class="form-group">
         <label>Payment Method</label>
-        <select id="drv-pay-method">
-          <option>Cash</option>
-          <option>KHQR / ABA</option>
-          <option>Bank Transfer</option>
+        <select id="drv-pay-method" required>
+          <option value="Cash" ${ex.payMethod === 'Cash' ? 'selected' : ''}>Cash</option>
+          <option value="KHQR / ABA" ${ex.payMethod === 'KHQR / ABA' ? 'selected' : ''}>KHQR / ABA</option>
+          <option value="Bank Transfer" ${ex.payMethod === 'Bank Transfer' ? 'selected' : ''}>Bank Transfer</option>
+          <option value="Credit / Terms" ${ex.payMethod === 'Credit / Terms' ? 'selected' : ''}>Credit / Terms</option>
         </select>
       </div>
       <div class="form-group">
         <label>Reference / Note (optional)</label>
-        <input type="text" id="drv-pay-note" placeholder="Receipt # or note..." />
+        <input type="text" id="drv-pay-note" value="${escapeHtml(ex.payNote || '')}" placeholder="Receipt # or note..." />
       </div>
-      <button type="submit" class="btn btn-success btn-full">💵 Confirm Payment</button>
+      <button type="submit" class="btn btn-primary btn-full">💾 Save Payment</button>
     </form>
   `);
 }
@@ -9291,12 +9336,10 @@ function submitDriverPay(e, orderId) {
   const amt = Number(document.getElementById('drv-pay-amt').value || 0);
   const method = document.getElementById('drv-pay-method').value;
   const note = document.getElementById('drv-pay-note').value.trim();
-  const ex = getDriverOrderExtras()[orderId] || {};
-  const newPaid = Number(ex.paidAmount || 0) + amt;
-  saveDriverOrderExtra(orderId, { paidAmount: newPaid, payMethod: method, payNote: note, paidAt: new Date().toISOString() });
+  saveDriverOrderExtra(orderId, { paidAmount: amt, payMethod: method, payNote: note, paidAt: new Date().toISOString() });
   closeModal();
   renderCurrentPage();
-  showToast(`Payment ${formatMoney(amt)} (${method}) recorded!`, 'success');
+  showToast(`Payment updated: ${formatMoney(amt)} (${method})!`, 'success');
 }
 
 function handlePodPhotoSelect(e) {
