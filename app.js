@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.139.0';
-const APP_UPDATED_AT = '2026-12-31 13:45';
+const APP_VERSION = 'v1.143.0';
+const APP_UPDATED_AT = '2026-12-31 13:59';
 
 function canStartSaleOrder() {
   const r = String(state.user?.role || '').trim().toLowerCase();
@@ -5203,6 +5203,41 @@ function openApprovalDetailModal(approvalId) {
       </div>
     </div>
   `, true);
+  if (showRouteMap) {
+    setTimeout(() => initSaleOrderDetailMap(o.id), 40);
+  }
+}
+
+function initSaleOrderDetailMap(orderId) {
+  const el = document.getElementById('so-detail-map');
+  if (!el || typeof window.L === 'undefined') return;
+  const o = state.saleOrders.find(x => x.id === orderId);
+  if (!o) return;
+  if (window._soDetailLeafletMap) {
+    try { window._soDetailLeafletMap.remove(); } catch (e) {}
+    window._soDetailLeafletMap = null;
+  }
+  const whOrigin = getLogisticsWarehouseOrigin();
+  const custPos = resolveOrderLatLng(o, 0);
+  const map = L.map('so-detail-map', { zoomControl: true }).setView([custPos.lat, custPos.lng], 13);
+  window._soDetailLeafletMap = map;
+  L.tileLayer('https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}', { maxZoom: 20, attribution: '&copy; Google Maps' }).addTo(map);
+  const whIcon = L.divIcon({
+    className: 'custom-wh-pin',
+    html: '<div style="background:#0f172a;color:#fff;padding:3px 7px;border-radius:7px;font-size:11px;font-weight:700;white-space:nowrap;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.3);">🏭 Warehouse</div>',
+    iconSize: [86, 24],
+    iconAnchor: [43, 12]
+  });
+  const custIcon = L.divIcon({
+    className: 'custom-ord-pin',
+    html: '<div style="width:26px;height:26px;border-radius:50%;background:#2563eb;color:#fff;font-weight:800;font-size:12px;display:flex;align-items:center;justify-content:center;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.3);">📍</div>',
+    iconSize: [26, 26],
+    iconAnchor: [13, 13]
+  });
+  L.marker([whOrigin.lat, whOrigin.lng], { icon: whIcon }).addTo(map).bindTooltip(escapeHtml(whOrigin.name || 'Warehouse'));
+  L.marker([custPos.lat, custPos.lng], { icon: custIcon }).addTo(map).bindTooltip(`${escapeHtml(o.orderNo)} • ${escapeHtml(o.customerName)}`);
+  L.polyline([[whOrigin.lat, whOrigin.lng], [custPos.lat, custPos.lng]], { color: '#2563eb', weight: 4, opacity: 0.85, dashArray: '8, 6' }).addTo(map);
+  map.fitBounds(L.latLngBounds([[whOrigin.lat, whOrigin.lng], [custPos.lat, custPos.lng]]), { padding: [36, 36], maxZoom: 15 });
 }
 
 function onApprovalCommentFileSelect(e) {
@@ -6436,24 +6471,37 @@ function renderWarehousesPage() {
           <label style="font-size:11.5px;">Warehouse Name</label>
           <input type="text" id="wh-name-inp" placeholder="e.g. Main Warehouse, Cold Room" required />
         </div>
-        <div class="form-group" style="margin-bottom:0;width:160px;">
+        <div class="form-group" style="margin-bottom:0;width:140px;">
           <label style="font-size:11.5px;">Location Number</label>
           <input type="text" id="wh-loc-inp" placeholder="e.g. A-01, R2-S3" required />
+        </div>
+        <div class="form-group" style="margin-bottom:0;flex:1;min-width:200px;">
+          <label style="font-size:11.5px;">GPS Location (Lat, Lng)</label>
+          <div class="flex" style="gap:6px;">
+            <input type="text" id="wh-gps-inp" placeholder="e.g. 11.556374, 104.928209" style="flex:1;" />
+            <button type="button" class="btn btn-secondary btn-sm" onclick="fillWarehouseGpsInput('wh-gps-inp')" title="Use current GPS">📍 GPS</button>
+          </div>
         </div>
         <button type="submit" class="btn btn-primary btn-sm">+ Add Location</button>
       </form>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Warehouse Name</th><th>Location Number</th><th>Products Stored</th><th>Action</th></tr></thead>
+          <thead><tr><th>Warehouse Name</th><th>Location Number</th><th>GPS Location</th><th>Products Stored</th><th>Action</th></tr></thead>
           <tbody>
-            ${warehouses.length === 0 ? '<tr><td colspan="4" class="muted">No warehouse locations yet.</td></tr>' : warehouses.map(w => {
+            ${warehouses.length === 0 ? '<tr><td colspan="5" class="muted">No warehouse locations yet.</td></tr>' : warehouses.map(w => {
               const count = state.products.filter(p => (p.warehouse || '') === w.name && (p.location || '') === w.location).length;
               return `
                 <tr>
                   <td><strong>🏭 ${escapeHtml(w.name)}</strong></td>
                   <td><code>${escapeHtml(w.location)}</code></td>
+                  <td>${w.gps ? `<a href="https://maps.google.com/?q=${encodeURIComponent(w.gps)}" target="_blank" rel="noopener" style="color:var(--primary);font-weight:600;text-decoration:none;font-size:12.5px;">📍 ${escapeHtml(w.gps)} ↗</a>` : '<span class="muted" style="font-size:12px;">Not set</span>'}</td>
                   <td><span class="badge badge-blue">${count} product${count !== 1 ? 's' : ''}</span></td>
-                  <td><button type="button" class="btn btn-ghost btn-sm" style="color:#dc2626;" onclick="deleteWarehouseZone('${w.id}')">Delete</button></td>
+                  <td>
+                    <div class="flex" style="gap:6px;">
+                      <button type="button" class="btn btn-secondary btn-sm" onclick="openEditWarehouseZoneModal('${w.id}')">✏️ Edit</button>
+                      <button type="button" class="btn btn-ghost btn-sm" style="color:#dc2626;" onclick="deleteWarehouseZone('${w.id}')">Delete</button>
+                    </div>
+                  </td>
                 </tr>
               `;
             }).join('')}
@@ -6524,6 +6572,41 @@ function openProductDetailModal(productId) {
       </div>
     </div>
   `, true);
+  if (showRouteMap) {
+    setTimeout(() => initSaleOrderDetailMap(o.id), 40);
+  }
+}
+
+function initSaleOrderDetailMap(orderId) {
+  const el = document.getElementById('so-detail-map');
+  if (!el || typeof window.L === 'undefined') return;
+  const o = state.saleOrders.find(x => x.id === orderId);
+  if (!o) return;
+  if (window._soDetailLeafletMap) {
+    try { window._soDetailLeafletMap.remove(); } catch (e) {}
+    window._soDetailLeafletMap = null;
+  }
+  const whOrigin = getLogisticsWarehouseOrigin();
+  const custPos = resolveOrderLatLng(o, 0);
+  const map = L.map('so-detail-map', { zoomControl: true }).setView([custPos.lat, custPos.lng], 13);
+  window._soDetailLeafletMap = map;
+  L.tileLayer('https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}', { maxZoom: 20, attribution: '&copy; Google Maps' }).addTo(map);
+  const whIcon = L.divIcon({
+    className: 'custom-wh-pin',
+    html: '<div style="background:#0f172a;color:#fff;padding:3px 7px;border-radius:7px;font-size:11px;font-weight:700;white-space:nowrap;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.3);">🏭 Warehouse</div>',
+    iconSize: [86, 24],
+    iconAnchor: [43, 12]
+  });
+  const custIcon = L.divIcon({
+    className: 'custom-ord-pin',
+    html: '<div style="width:26px;height:26px;border-radius:50%;background:#2563eb;color:#fff;font-weight:800;font-size:12px;display:flex;align-items:center;justify-content:center;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.3);">📍</div>',
+    iconSize: [26, 26],
+    iconAnchor: [13, 13]
+  });
+  L.marker([whOrigin.lat, whOrigin.lng], { icon: whIcon }).addTo(map).bindTooltip(escapeHtml(whOrigin.name || 'Warehouse'));
+  L.marker([custPos.lat, custPos.lng], { icon: custIcon }).addTo(map).bindTooltip(`${escapeHtml(o.orderNo)} • ${escapeHtml(o.customerName)}`);
+  L.polyline([[whOrigin.lat, whOrigin.lng], [custPos.lat, custPos.lng]], { color: '#2563eb', weight: 4, opacity: 0.85, dashArray: '8, 6' }).addTo(map);
+  map.fitBounds(L.latLngBounds([[whOrigin.lat, whOrigin.lng], [custPos.lat, custPos.lng]]), { padding: [36, 36], maxZoom: 15 });
 }
 
 function getWarehouses() {
@@ -6543,19 +6626,82 @@ function saveWarehouses(list) {
   try { localStorage.setItem('sc_warehouses_' + cid, JSON.stringify(list)); } catch (e) {}
 }
 
+function fillWarehouseGpsInput(inputId) {
+  if (!navigator.geolocation) {
+    return showToast('Geolocation is not supported on this device.', 'error');
+  }
+  showToast('Getting GPS location...', 'info');
+  navigator.geolocation.getCurrentPosition(
+    (pos) => {
+      const coords = `${pos.coords.latitude.toFixed(6)}, ${pos.coords.longitude.toFixed(6)}`;
+      const inp = document.getElementById(inputId);
+      if (inp) inp.value = coords;
+      showToast('GPS captured: ' + coords, 'success');
+    },
+    (err) => {
+      showToast('Could not get GPS: ' + (err.message || 'Permission denied'), 'error');
+    },
+    { enableHighAccuracy: true, timeout: 10000 }
+  );
+}
+
 function addWarehouseZone(e) {
   e.preventDefault();
   const name = (document.getElementById('wh-name-inp')?.value || '').trim();
   const location = (document.getElementById('wh-loc-inp')?.value || '').trim();
+  const gps = (document.getElementById('wh-gps-inp')?.value || '').trim();
   if (!name || !location) return;
   const list = getWarehouses();
   if (list.some(w => w.name.toLowerCase() === name.toLowerCase() && w.location.toLowerCase() === location.toLowerCase())) {
     return showToast('This warehouse & location already exists.', 'error');
   }
-  list.push({ id: 'wh_' + Date.now(), name, location });
+  list.push({ id: 'wh_' + Date.now(), name, location, gps });
   saveWarehouses(list);
   renderCurrentPage();
   showToast(`Added ${name} (${location})!`, 'success');
+}
+
+function openEditWarehouseZoneModal(whId) {
+  const list = getWarehouses();
+  const w = list.find(x => x.id === whId);
+  if (!w) return;
+  openModal(`Edit Warehouse Location — ${w.name}`, `
+    <form onsubmit="saveEditWarehouseZone(event, '${whId}')">
+      <div class="form-group">
+        <label>Warehouse Name</label>
+        <input type="text" id="edit-wh-name" value="${escapeHtml(w.name)}" required />
+      </div>
+      <div class="form-group">
+        <label>Location Number</label>
+        <input type="text" id="edit-wh-loc" value="${escapeHtml(w.location)}" required />
+      </div>
+      <div class="form-group">
+        <label>GPS Location (Lat, Lng)</label>
+        <div class="flex" style="gap:6px;">
+          <input type="text" id="edit-wh-gps" value="${escapeHtml(w.gps || '')}" placeholder="e.g. 11.556374, 104.928209" style="flex:1;" />
+          <button type="button" class="btn btn-secondary btn-sm" onclick="fillWarehouseGpsInput('edit-wh-gps')">📍 Use GPS</button>
+        </div>
+      </div>
+      <button type="submit" class="btn btn-primary btn-full">💾 Save Warehouse Location</button>
+    </form>
+  `);
+}
+
+function saveEditWarehouseZone(e, whId) {
+  e.preventDefault();
+  const list = getWarehouses();
+  const idx = list.findIndex(x => x.id === whId);
+  if (idx < 0) return;
+  list[idx] = {
+    ...list[idx],
+    name: (document.getElementById('edit-wh-name')?.value || '').trim(),
+    location: (document.getElementById('edit-wh-loc')?.value || '').trim(),
+    gps: (document.getElementById('edit-wh-gps')?.value || '').trim()
+  };
+  saveWarehouses(list);
+  closeModal();
+  renderCurrentPage();
+  showToast('Warehouse location updated!', 'success');
 }
 
 function deleteWarehouseZone(whId) {
@@ -7142,6 +7288,41 @@ function viewCycleCountHistory(roundId) {
       </table>
     </div>
   `, true);
+  if (showRouteMap) {
+    setTimeout(() => initSaleOrderDetailMap(o.id), 40);
+  }
+}
+
+function initSaleOrderDetailMap(orderId) {
+  const el = document.getElementById('so-detail-map');
+  if (!el || typeof window.L === 'undefined') return;
+  const o = state.saleOrders.find(x => x.id === orderId);
+  if (!o) return;
+  if (window._soDetailLeafletMap) {
+    try { window._soDetailLeafletMap.remove(); } catch (e) {}
+    window._soDetailLeafletMap = null;
+  }
+  const whOrigin = getLogisticsWarehouseOrigin();
+  const custPos = resolveOrderLatLng(o, 0);
+  const map = L.map('so-detail-map', { zoomControl: true }).setView([custPos.lat, custPos.lng], 13);
+  window._soDetailLeafletMap = map;
+  L.tileLayer('https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}', { maxZoom: 20, attribution: '&copy; Google Maps' }).addTo(map);
+  const whIcon = L.divIcon({
+    className: 'custom-wh-pin',
+    html: '<div style="background:#0f172a;color:#fff;padding:3px 7px;border-radius:7px;font-size:11px;font-weight:700;white-space:nowrap;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.3);">🏭 Warehouse</div>',
+    iconSize: [86, 24],
+    iconAnchor: [43, 12]
+  });
+  const custIcon = L.divIcon({
+    className: 'custom-ord-pin',
+    html: '<div style="width:26px;height:26px;border-radius:50%;background:#2563eb;color:#fff;font-weight:800;font-size:12px;display:flex;align-items:center;justify-content:center;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.3);">📍</div>',
+    iconSize: [26, 26],
+    iconAnchor: [13, 13]
+  });
+  L.marker([whOrigin.lat, whOrigin.lng], { icon: whIcon }).addTo(map).bindTooltip(escapeHtml(whOrigin.name || 'Warehouse'));
+  L.marker([custPos.lat, custPos.lng], { icon: custIcon }).addTo(map).bindTooltip(`${escapeHtml(o.orderNo)} • ${escapeHtml(o.customerName)}`);
+  L.polyline([[whOrigin.lat, whOrigin.lng], [custPos.lat, custPos.lng]], { color: '#2563eb', weight: 4, opacity: 0.85, dashArray: '8, 6' }).addTo(map);
+  map.fitBounds(L.latLngBounds([[whOrigin.lat, whOrigin.lng], [custPos.lat, custPos.lng]]), { padding: [36, 36], maxZoom: 15 });
 }
 
 function pendingStockirmsHtml(list) {
@@ -7351,6 +7532,10 @@ function openSaleOrderDetailModal(orderId, fromWork = false) {
     </button>
   `;
 
+  const showRouteMap = Boolean(o.routeInfo) || ['LogisticsRoute', 'DeliveryStart', 'POD', 'Completed'].includes(o.stage);
+  const whOrigin = typeof getLogisticsWarehouseOrigin === 'function' ? getLogisticsWarehouseOrigin() : { lat: 11.556374, lng: 104.928209, name: 'Warehouse' };
+  const custPos = typeof resolveOrderLatLng === 'function' ? resolveOrderLatLng(o, 0) : { lat: 11.566374, lng: 104.938209 };
+
   openModal(`${o.orderNo} — ${o.customerName}`, `
     <div style="display:flex;flex-direction:column;gap:14px;">
       <div class="flex-between" style="flex-wrap:wrap;gap:10px;padding:12px;border-radius:10px;background:var(--surface-alt);border:1px solid var(--border);">
@@ -7414,8 +7599,21 @@ function openSaleOrderDetailModal(orderId, fromWork = false) {
         </div>
       ` : ''}
 
+      ${showRouteMap ? `
+        <div style="border:1px solid var(--border);border-radius:10px;overflow:hidden;background:#f8fafc;">
+          <div class="flex-between" style="padding:8px 12px;border-bottom:1px solid var(--border);background:#fff;gap:8px;flex-wrap:wrap;">
+            <strong style="font-size:12.5px;">🗺 Delivery Route Map${o.routeInfo ? ` — ${escapeHtml(o.routeInfo)}` : ''}</strong>
+            <a href="https://www.google.com/maps/dir/${whOrigin.lat},${whOrigin.lng}/${custPos.lat},${custPos.lng}" target="_blank" rel="noopener" class="link-btn" style="font-size:12px;">↗ Google Maps</a>
+          </div>
+          <div id="so-detail-map" style="height:220px;width:100%;background:#e2e8f0;z-index:1;"></div>
+        </div>
+      ` : ''}
+
       <div class="flex-between" style="flex-wrap:wrap;gap:8px;">
-        <button class="btn btn-ghost btn-sm" onclick="viewOrderHistory('${o.id}')">View Stage Log</button>
+        <div class="flex" style="gap:6px;flex-wrap:wrap;">
+          <button class="btn btn-ghost btn-sm" onclick="viewOrderHistory('${o.id}')">View Stage Log</button>
+          ${(userRole === 'accountant' || userRole === 'admin') ? `<button type="button" class="btn btn-secondary btn-sm" onclick="printSaleOrderInvoiceA4('${o.id}')">🖨️ Print Invoice (A4)</button>` : ''}
+        </div>
         ${isAccountantView
           ? `<button type="button" class="btn btn-primary btn-sm" onclick="approveAccountCheckWithChecks('${o.id}')">✓ Account Approve → Warehouse</button>`
           : fromWork
@@ -7424,6 +7622,193 @@ function openSaleOrderDetailModal(orderId, fromWork = false) {
       </div>
     </div>
   `, true);
+  if (showRouteMap) {
+    setTimeout(() => initSaleOrderDetailMap(o.id), 40);
+  }
+}
+
+function initSaleOrderDetailMap(orderId) {
+  const el = document.getElementById('so-detail-map');
+  if (!el || typeof window.L === 'undefined') return;
+  const o = state.saleOrders.find(x => x.id === orderId);
+  if (!o) return;
+  if (window._soDetailLeafletMap) {
+    try { window._soDetailLeafletMap.remove(); } catch (e) {}
+    window._soDetailLeafletMap = null;
+  }
+  const whOrigin = getLogisticsWarehouseOrigin();
+  const custPos = resolveOrderLatLng(o, 0);
+  const map = L.map('so-detail-map', { zoomControl: true }).setView([custPos.lat, custPos.lng], 13);
+  window._soDetailLeafletMap = map;
+  L.tileLayer('https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}', { maxZoom: 20, attribution: '&copy; Google Maps' }).addTo(map);
+  const whIcon = L.divIcon({
+    className: 'custom-wh-pin',
+    html: '<div style="background:#0f172a;color:#fff;padding:3px 7px;border-radius:7px;font-size:11px;font-weight:700;white-space:nowrap;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.3);">🏭 Warehouse</div>',
+    iconSize: [86, 24],
+    iconAnchor: [43, 12]
+  });
+  const custIcon = L.divIcon({
+    className: 'custom-ord-pin',
+    html: '<div style="width:26px;height:26px;border-radius:50%;background:#2563eb;color:#fff;font-weight:800;font-size:12px;display:flex;align-items:center;justify-content:center;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,0.3);">📍</div>',
+    iconSize: [26, 26],
+    iconAnchor: [13, 13]
+  });
+  L.marker([whOrigin.lat, whOrigin.lng], { icon: whIcon }).addTo(map).bindTooltip(escapeHtml(whOrigin.name || 'Warehouse'));
+  L.marker([custPos.lat, custPos.lng], { icon: custIcon }).addTo(map).bindTooltip(`${escapeHtml(o.orderNo)} • ${escapeHtml(o.customerName)}`);
+  L.polyline([[whOrigin.lat, whOrigin.lng], [custPos.lat, custPos.lng]], { color: '#2563eb', weight: 4, opacity: 0.85, dashArray: '8, 6' }).addTo(map);
+  map.fitBounds(L.latLngBounds([[whOrigin.lat, whOrigin.lng], [custPos.lat, custPos.lng]]), { padding: [36, 36], maxZoom: 15 });
+}
+
+function printSaleOrderInvoiceA4(orderId) {
+  const o = state.saleOrders.find(x => x.id === orderId);
+  if (!o) return;
+  let items = [];
+  try { items = JSON.parse(o.itemsJson || '[]'); } catch (e) {}
+  let pod = null;
+  try { pod = o.podJson ? JSON.parse(o.podJson) : null; } catch (e) {}
+  const customers = typeof getCustomersList === 'function' ? getCustomersList() : [];
+  const cust = customers.find(c =>
+    (o.customerPhone && String(c.phone || '').trim() === String(o.customerPhone || '').trim()) ||
+    (o.customerName && String(c.name || '').trim().toLowerCase() === String(o.customerName || '').trim().toLowerCase())
+  );
+  const ex = (typeof getDriverOrderExtras === 'function' ? getDriverOrderExtras()[o.id] : null) || {};
+  const chk = (typeof getAccountOrderCheckState === 'function' ? getAccountOrderCheckState(o.id) : null) || {};
+  const paidAmt = Number(ex.paidAmount || 0);
+  const totalAmt = Number(o.totalAmount || 0);
+  const balance = Math.max(0, totalAmt - paidAmt);
+  const companyName = (state.company && state.company.name) ? state.company.name : 'Small Company';
+  const win = window.open('', '_blank', 'width=900,height=1050');
+  if (!win) return showToast('Please allow popups to print the A4 invoice.', 'error');
+
+  const rowsHtml = items.map((it, idx) => `
+    <tr>
+      <td style="text-align:center;">${idx + 1}</td>
+      <td><code>${escapeHtml(it.sku || '-')}</code></td>
+      <td><strong>${escapeHtml(it.name)}</strong></td>
+      <td style="text-align:center;">${it.qty}</td>
+      <td style="text-align:right;">${formatMoney(it.price)}</td>
+      <td style="text-align:right;"><strong>${formatMoney(Number(it.qty) * Number(it.price))}</strong></td>
+    </tr>
+  `).join('');
+
+  win.document.write(`<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8" />
+  <title>Invoice ${escapeHtml(o.orderNo)} — A4</title>
+  <style>
+    @page { size: A4 portrait; margin: 14mm; }
+    * { box-sizing: border-box; }
+    body { font-family: 'Segoe UI', Arial, sans-serif; color: #0f172a; margin: 0; padding: 20px; background: #f8fafc; font-size: 13px; }
+    .a4-sheet { width: 100%; max-width: 210mm; min-height: 270mm; margin: 0 auto; background: #fff; padding: 24px 28px; border: 1px solid #e2e8f0; border-radius: 6px; display: flex; flex-direction: column; justify-content: space-between; }
+    .top-actions { max-width: 210mm; margin: 0 auto 12px; display: flex; justify-content: flex-end; gap: 8px; }
+    .btn-print { background: #2563eb; color: #fff; border: none; padding: 8px 16px; border-radius: 6px; font-weight: 600; cursor: pointer; font-size: 13px; }
+    .header { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #0f172a; padding-bottom: 14px; margin-bottom: 16px; }
+    .company-name { font-size: 22px; font-weight: 800; color: #0f172a; margin: 0 0 4px; }
+    .inv-title { font-size: 24px; font-weight: 800; color: #2563eb; text-align: right; margin: 0; letter-spacing: 0.5px; }
+    .meta-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 18px; }
+    .meta-box { border: 1px solid #cbd5e1; border-radius: 6px; padding: 10px 12px; background: #f8fafc; }
+    .meta-box h4 { margin: 0 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.6px; color: #475569; }
+    .meta-line { margin: 3px 0; font-size: 12.5px; }
+    table { width: 100%; border-collapse: collapse; margin-bottom: 16px; }
+    th { background: #0f172a; color: #fff; text-align: left; padding: 8px 10px; font-size: 12px; text-transform: uppercase; letter-spacing: 0.4px; }
+    td { padding: 8px 10px; border-bottom: 1px solid #e2e8f0; font-size: 12.5px; }
+    tr:nth-child(even) td { background: #f8fafc; }
+    .summary-wrap { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; margin-top: 8px; }
+    .note-box { flex: 1; font-size: 12px; color: #334155; border: 1px dashed #cbd5e1; padding: 10px; border-radius: 6px; min-height: 76px; }
+    .totals { width: 250px; border: 1px solid #cbd5e1; border-radius: 6px; overflow: hidden; }
+    .tot-row { display: flex; justify-content: space-between; padding: 7px 12px; border-bottom: 1px solid #e2e8f0; font-size: 12.5px; }
+    .tot-row.grand { background: #0f172a; color: #fff; font-size: 15px; font-weight: 800; border-bottom: none; }
+    .sigs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-top: 34px; padding-top: 12px; }
+    .sig-box { text-align: center; font-size: 11.5px; color: #334155; }
+    .sig-line { border-top: 1px solid #64748b; margin-top: 42px; padding-top: 5px; font-weight: 600; }
+    @media print {
+      body { background: #fff; padding: 0; }
+      .top-actions { display: none !important; }
+      .a4-sheet { border: none; border-radius: 0; padding: 0; min-height: auto; }
+    }
+  </style>
+</head>
+<body>
+  <div class="top-actions">
+    <button class="btn-print" onclick="window.print()">🖨️ Print A4 Invoice</button>
+  </div>
+  <div class="a4-sheet">
+    <div>
+      <div class="header">
+        <div>
+          <h1 class="company-name">${escapeHtml(companyName)}</h1>
+          <div style="color:#475569;font-size:12px;">Sale Order &amp; Delivery Invoice</div>
+        </div>
+        <div>
+          <div class="inv-title">INVOICE</div>
+          <div style="text-align:right;font-size:12.5px;margin-top:4px;">
+            <div><strong>No:</strong> ${escapeHtml(o.orderNo)}</div>
+            <div><strong>Date:</strong> ${escapeHtml(formatTime(o.createdAt))}</div>
+            <div><strong>Stage:</strong> ${escapeHtml(o.stage)}</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="meta-grid">
+        <div class="meta-box">
+          <h4>Bill To / Customer</h4>
+          <div class="meta-line"><strong>${escapeHtml(o.customerName)}</strong></div>
+          ${cust && cust.customerId ? `<div class="meta-line">Customer ID: <code>${escapeHtml(cust.customerId)}</code> ${cust.addressId ? `• Addr ID: <code>${escapeHtml(cust.addressId)}</code>` : ''}</div>` : ''}
+          <div class="meta-line">Phone: ${escapeHtml(o.customerPhone || '-')}</div>
+          <div class="meta-line">Address: ${escapeHtml(o.customerAddress || '-')}</div>
+        </div>
+        <div class="meta-box">
+          <h4>Order &amp; Logistics Info</h4>
+          <div class="meta-line"><strong>Created By:</strong> ${escapeHtml(o.createdBy || '-')}</div>
+          <div class="meta-line"><strong>Driver:</strong> ${escapeHtml(o.driverName || '-')}</div>
+          <div class="meta-line"><strong>Vehicle / Route:</strong> ${escapeHtml(o.routeInfo || '-')}</div>
+          <div class="meta-line"><strong>Payment Method:</strong> ${escapeHtml(ex.payMethod || 'Pending')}</div>
+        </div>
+      </div>
+
+      <table>
+        <thead>
+          <tr>
+            <th style="width:40px;text-align:center;">#</th>
+            <th style="width:100px;">SKU</th>
+            <th>Item Description</th>
+            <th style="width:65px;text-align:center;">Qty</th>
+            <th style="width:95px;text-align:right;">Unit Price</th>
+            <th style="width:105px;text-align:right;">Subtotal</th>
+          </tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+
+      <div class="summary-wrap">
+        <div class="note-box">
+          <strong>Notes / Promotion:</strong><br/>
+          ${escapeHtml(chk.promoNote || ex.payNote || (pod && pod.notes) || 'Thank you for your business.')}
+        </div>
+        <div class="totals">
+          <div class="tot-row"><span>Subtotal</span><strong>${formatMoney(totalAmt)}</strong></div>
+          <div class="tot-row"><span>Paid</span><strong style="color:#16a34a;">${formatMoney(paidAmt)}</strong></div>
+          <div class="tot-row"><span>Balance Due</span><strong style="color:${balance > 0 ? '#dc2626' : '#16a34a'};">${formatMoney(balance)}</strong></div>
+          <div class="tot-row grand"><span>TOTAL</span><span>${formatMoney(totalAmt)}</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="sigs">
+      <div class="sig-box"><div class="sig-line">Prepared By (Sales)</div></div>
+      <div class="sig-box"><div class="sig-line">Verified By (Accountant)</div></div>
+      <div class="sig-box"><div class="sig-line">Delivered By (Driver)</div></div>
+      <div class="sig-box">
+        ${pod && pod.signature ? `<img src="${pod.signature}" style="max-height:38px;margin-bottom:2px;" />` : ''}
+        <div class="sig-line" style="${pod && pod.signature ? 'margin-top:2px;' : ''}">Received By (${escapeHtml((pod && pod.recipient) || 'Customer')})</div>
+      </div>
+    </div>
+  </div>
+  <script>setTimeout(function(){ window.print(); }, 300);<\/script>
+</body>
+</html>`);
+  win.document.close();
 }
 
 function setOrderFilter(s) { state.orderFilter = s; renderCurrentPage(); }
@@ -8162,6 +8547,13 @@ function saveLogisticsVehicleRecords(records) {
   } catch (e) {}
 }
 
+function getDriverRoleUsers() {
+  return (state.users || []).filter(u => {
+    const r = String(u.role || '').trim().toLowerCase();
+    return r === 'delivery' || r === 'driver';
+  });
+}
+
 function getLogisticsVehicles() {
   return getLogisticsVehicleRecords().map(v => v.plate ? `${v.name} (${v.plate})` : v.name);
 }
@@ -8197,7 +8589,7 @@ function addLogisticsVehicleFromPage() {
 function openVehicleControlModal(vehId = '') {
   const records = getLogisticsVehicleRecords();
   const existing = vehId ? records.find(v => v.id === vehId) : null;
-  const drivers = state.users || [];
+  const drivers = getDriverRoleUsers();
   openModal(existing ? `Edit Vehicle — ${existing.name}` : 'Add Vehicle', `
     <form onsubmit="saveVehicleControlForm(event, '${escapeHtml(vehId)}')">
       <div class="form-group">
@@ -8337,6 +8729,20 @@ function switchLogisticsBasemap(key) {
   initLogisticsMap();
 }
 
+function getLogisticsWarehouseOrigin() {
+  const whs = typeof getWarehouses === 'function' ? getWarehouses() : [];
+  for (const w of whs) {
+    const m = String(w.gps || '').match(/(-?\d{1,3}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)/);
+    if (m) return { lat: parseFloat(m[1]), lng: parseFloat(m[2]), name: w.name || 'Warehouse' };
+  }
+  const cfg = typeof getAttendanceCfg === 'function' ? getAttendanceCfg() : null;
+  return {
+    lat: cfg && cfg.zoneLat ? Number(cfg.zoneLat) : 11.556374,
+    lng: cfg && cfg.zoneLng ? Number(cfg.zoneLng) : 104.928209,
+    name: 'Warehouse'
+  };
+}
+
 function initLogisticsMap() {
   const el = document.getElementById('logistics-assign-map');
   if (!el) return;
@@ -8348,9 +8754,9 @@ function initLogisticsMap() {
     try { window._logisticsLeafletMap.remove(); } catch (e) {}
     window._logisticsLeafletMap = null;
   }
-  const cfg = typeof getAttendanceCfg === 'function' ? getAttendanceCfg() : null;
-  const whLat = cfg && cfg.zoneLat ? Number(cfg.zoneLat) : 11.556374;
-  const whLng = cfg && cfg.zoneLng ? Number(cfg.zoneLng) : 104.928209;
+  const whOrigin = getLogisticsWarehouseOrigin();
+  const whLat = whOrigin.lat;
+  const whLng = whOrigin.lng;
   const basemapKey = window._logisticsBasemap || 'google_streets';
   const savedView = window._logisticsMapView;
   const initCenter = savedView ? [savedView.lat, savedView.lng] : [whLat, whLng];
@@ -8553,6 +8959,7 @@ async function assignLogisticsMapRoute(override = null) {
       await completeOrderStageTasks(orderId, 'LogisticsRoute');
       const ord = state.saleOrders.find(x => x.id === orderId) || res.order;
       if (ord) {
+        ord.stage = 'DeliveryStart';
         ord.driverId = driver.id;
         ord.driverName = driver.name;
         ord.routeInfo = `${routeInfo} [Stop #${i + 1}]`;
@@ -8692,11 +9099,7 @@ function renderLogisticsPage() {
     const selectedIds = Array.isArray(window._logisticsRouteOrderIds) ? window._logisticsRouteOrderIds : [];
     const basemapKey = window._logisticsBasemap || 'google_streets';
     const vehOptions = getLogisticsVehicles();
-    const driversList = [...(state.users || [])].sort((a, b) => {
-      const aDrv = (a.role === 'Delivery' || a.department === 'Delivery') ? 0 : 1;
-      const bDrv = (b.role === 'Delivery' || b.department === 'Delivery') ? 0 : 1;
-      return aDrv - bDrv;
-    });
+    const driversList = getDriverRoleUsers();
     const cfg = typeof getAttendanceCfg === 'function' ? getAttendanceCfg() : null;
     const whLat = cfg && cfg.zoneLat ? Number(cfg.zoneLat) : 11.556374;
     const whLng = cfg && cfg.zoneLng ? Number(cfg.zoneLng) : 104.928209;
@@ -8745,7 +9148,7 @@ function renderLogisticsPage() {
             </div>
             <div class="form-group" style="margin-bottom:0;">
               <label style="font-size:12px;">Driver Person</label>
-              <select id="lmap-driver">${driversList.map(u => `<option value="${u.id}" ${df.driverId === u.id ? 'selected' : ''}>${escapeHtml(u.name)} (${escapeHtml(u.role)})</option>`).join('')}</select>
+              <select id="lmap-driver">${driversList.length ? driversList.map(u => `<option value="${u.id}" ${df.driverId === u.id ? 'selected' : ''}>${escapeHtml(u.name)} (${escapeHtml(u.role)})</option>`).join('') : '<option value="">No driver role user found</option>'}</select>
             </div>
             <div class="form-group" style="margin-bottom:0;">
               <label style="font-size:12px;">Route Name / Zone</label>
@@ -8892,11 +9295,7 @@ function openLogisticsModal(orderId) {
   try { items = o ? JSON.parse(o.itemsJson || '[]') : []; } catch (e) {}
   const vehicles = getLogisticsVehicles();
   const activeDeliveries = (state.saleOrders || []).filter(x => x.stage === 'DeliveryStart' || x.stage === 'POD');
-  const drivers = [...state.users].sort((a, b) => {
-    const aDrv = (a.role === 'Delivery' || a.department === 'Delivery') ? 0 : 1;
-    const bDrv = (b.role === 'Delivery' || b.department === 'Delivery') ? 0 : 1;
-    return aDrv - bDrv;
-  });
+  const drivers = getDriverRoleUsers();
 
   openModal('Logistics — Check Vehicle, Load & Assign Driver (' + (o ? o.orderNo : '') + ')', `
     <form onsubmit="submitLogisticsRoute(event, '${orderId}')">
@@ -8953,7 +9352,10 @@ async function submitLogisticsRoute(e, orderId) {
     await completeOrderStageTasks(orderId, 'LogisticsRoute');
     const ord = state.saleOrders.find(x => x.id === orderId) || res.order;
     if (ord) {
+      ord.stage = 'DeliveryStart';
       ord.driverId = did;
+      ord.driverName = driver ? driver.name : 'Driver';
+      ord.routeInfo = routeInfo;
       await createSaleOrderStageTask(ord, 'DeliveryStart');
     }
     closeModal();
