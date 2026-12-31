@@ -5,8 +5,8 @@
  *  2. Local Demo Mode (localStorage) when no Sheet URL is configured
  */
 
-const APP_VERSION = 'v1.135.0';
-const APP_UPDATED_AT = '2026-12-29 22:48';
+const APP_VERSION = 'v1.139.0';
+const APP_UPDATED_AT = '2026-12-31 13:45';
 
 function canStartSaleOrder() {
   const r = String(state.user?.role || '').trim().toLowerCase();
@@ -286,30 +286,74 @@ function saveDemoDb(db) {
 // API BRIDGE (GOOGLE APPS SCRIPT + DEMO MODE)
 // ==========================================
 
+let _inFlightApiCount = 0;
+const _loadingButtons = new Set();
+
+function clearAllButtonLoading() {
+  _loadingButtons.forEach(btn => {
+    try { btn.classList.remove('btn-loading'); } catch (e) {}
+  });
+  _loadingButtons.clear();
+}
+
+function setButtonLoading(btn) {
+  if (!btn || btn.classList.contains('no-loading')) return;
+  btn.classList.add('btn-loading');
+  _loadingButtons.add(btn);
+  setTimeout(() => {
+    if (_inFlightApiCount === 0) {
+      btn.classList.remove('btn-loading');
+      _loadingButtons.delete(btn);
+    }
+  }, 240);
+}
+
+if (typeof document !== 'undefined' && !window._scBtnLoadingInit) {
+  window._scBtnLoadingInit = true;
+  document.addEventListener('click', (e) => {
+    const btn = e.target && e.target.closest ? e.target.closest('button.btn, button.pill-tab, button.settings-menu-btn, button.nav-item, button.link-btn, button[type="submit"]') : null;
+    if (btn && !btn.disabled) setButtonLoading(btn);
+  }, true);
+  document.addEventListener('submit', (e) => {
+    const form = e.target;
+    const sub = form && form.querySelector ? form.querySelector('button[type="submit"], input[type="submit"]') : null;
+    if (sub && !sub.disabled) setButtonLoading(sub);
+  }, true);
+}
+
 async function apiRequest(action, payload = {}) {
-  // 1. If hosted directly inside Google Apps Script HtmlService
-  if (typeof google !== 'undefined' && google.script && google.script.run) {
-    return new Promise((resolve, reject) => {
-      google.script.run
-        .withSuccessHandler(resolve)
-        .withFailureHandler(err => reject(new Error(err.message || 'Apps Script error')))
-        .apiCall(action, payload);
-    });
-  }
+  const trackLoading = _loadingButtons.size > 0;
+  if (trackLoading) _inFlightApiCount++;
+  try {
+    // 1. If hosted directly inside Google Apps Script HtmlService
+    if (typeof google !== 'undefined' && google.script && google.script.run) {
+      return await new Promise((resolve, reject) => {
+        google.script.run
+          .withSuccessHandler(resolve)
+          .withFailureHandler(err => reject(new Error(err.message || 'Apps Script error')))
+          .apiCall(action, payload);
+      });
+    }
 
-  // 2. If user configured a deployed Google Apps Script Web App URL
-  if (state.sheetUrl) {
-    const res = await fetch(state.sheetUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ action, ...payload })
-    });
-    const data = await res.json();
-    return data;
-  }
+    // 2. If user configured a deployed Google Apps Script Web App URL
+    if (state.sheetUrl) {
+      const res = await fetch(state.sheetUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action, ...payload })
+      });
+      const data = await res.json();
+      return data;
+    }
 
-  // 3. Local Demo Mode (localStorage)
-  return demoApiHandler(action, payload);
+    // 3. Local Demo Mode (localStorage)
+    return demoApiHandler(action, payload);
+  } finally {
+    if (trackLoading) {
+      _inFlightApiCount = Math.max(0, _inFlightApiCount - 1);
+      if (_inFlightApiCount === 0) clearAllButtonLoading();
+    }
+  }
 }
 
 function demoApiHandler(action, data) {
@@ -3869,26 +3913,55 @@ function getApprovedWorkItems() {
   return items;
 }
 
+function toggleWorkDateSort() {
+  state.workDateSort = (state.workDateSort || 'desc') === 'desc' ? 'asc' : 'desc';
+  renderCurrentPage();
+}
+
+function getWorkTaskTimestamp(t) {
+  if (!t) return 0;
+  const ordMatch = String(t.description || '').match(/\[OrderId:([^\]]+)\]/);
+  const ordId = t._orderId || (ordMatch ? ordMatch[1] : '');
+  const ord = ordId ? state.saleOrders.find(x => x.id === ordId) : null;
+  const raw = (ord && ord.createdAt) || t.createdAt || t.dueDate || '';
+  const ts = raw ? new Date(raw).getTime() : 0;
+  return Number.isFinite(ts) ? ts : 0;
+}
+
 function renderWork() {
+  const isAdmin = String(state.user?.role || '').trim().toLowerCase() === 'admin';
+  const sortDir = state.workDateSort || 'desc';
   const filters = ['All', 'Pending', 'In Progress', 'Completed', 'My Tasks', 'Approved'];
-  const list = state.workFilter === 'Approved'
+  const list = (state.workFilter === 'Approved'
     ? getApprovedWorkItems()
     : getVisibleWorkTasks().filter(t => {
         if (state.workFilter === 'My Tasks') return t.assigneeId === state.user.id;
         if (state.workFilter !== 'All') return t.status === state.workFilter;
         return true;
-      });
+      })
+  ).slice().sort((a, b) => {
+    const ta = getWorkTaskTimestamp(a);
+    const tb = getWorkTaskTimestamp(b);
+    return sortDir === 'asc' ? ta - tb : tb - ta;
+  });
 
   return `
-    <div class="pill-tabs">
-      ${filters.map(f => `<button class="pill-tab ${state.workFilter === f ? 'active' : ''}" onclick="setWorkFilter('${f}')">${f}</button>`).join('')}
+    <div class="flex-between" style="flex-wrap:wrap;gap:8px;margin-bottom:14px;">
+      <div class="pill-tabs" style="margin-bottom:0;">
+        ${filters.map(f => `<button class="pill-tab ${state.workFilter === f ? 'active' : ''}" onclick="setWorkFilter('${f}')">${f}</button>`).join('')}
+      </div>
+      <button type="button" class="btn btn-secondary btn-sm" onclick="toggleWorkDateSort()" title="Toggle sort by date">
+        ${sortDir === 'desc' ? '📅 Date: Newest ↓' : '📅 Date: Oldest ↑'}
+      </button>
     </div>
     <div class="card">
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
-              <th>Task</th><th>Assignee</th><th>Department</th><th>Priority</th><th>Due Date</th><th>Status</th><th>Action</th>
+              <th>Task</th><th>Assignee</th><th>Department</th><th>Priority</th>
+              <th style="cursor:pointer;" onclick="toggleWorkDateSort()" title="Sort by date">Due Date ${sortDir === 'desc' ? '↓' : '↑'}</th>
+              <th>Status</th><th>Action</th>
             </tr>
           </thead>
           <tbody>
@@ -3911,8 +3984,11 @@ function renderWork() {
                 <td>${escapeHtml(t.dueDate || dateStr || '-')}</td>
                 <td><span class="badge ${t.status === 'Completed' || t.status === 'Approved' ? 'badge-green' : t.status === 'In Progress' ? 'badge-blue' : 'badge-yellow'}">${escapeHtml(t.status)}</span></td>
                 <td>
-                  ${t._isApprovedItem ? `<span class="badge badge-green">✓ Approved</span>` : ord && t.status !== 'Completed' ? renderOrderStageAction(ord) : `
-                  <select onchange="changeTaskStatus('${t.id}', this.value)" style="padding:4px 8px;border-radius:6px;border:1px solid var(--border);">
+                  ${t._isApprovedItem ? `<span class="badge badge-green">✓ Approved</span>`
+                    : ord && t.status !== 'Completed' ? renderOrderStageAction(ord)
+                    : ord && t.status === 'Completed' ? `<span class="badge badge-green">✓ Completed</span>`
+                    : isAdmin ? `<span class="muted" style="font-size:12px;">—</span>`
+                    : `<select onchange="changeTaskStatus('${t.id}', this.value)" style="padding:4px 8px;border-radius:6px;border:1px solid var(--border);">
                     <option ${t.status === 'Pending' ? 'selected' : ''}>Pending</option>
                     <option ${t.status === 'In Progress' ? 'selected' : ''}>In Progress</option>
                     <option ${t.status === 'Completed' ? 'selected' : ''}>Completed</option>
@@ -7352,9 +7428,21 @@ function openSaleOrderDetailModal(orderId, fromWork = false) {
 
 function setOrderFilter(s) { state.orderFilter = s; renderCurrentPage(); }
 
+function canUserActOnOrderStage(stageKey) {
+  const role = normRoleName(state.user?.role);
+  if (role === 'admin') return true;
+  const pos = ORDER_STAGE_POSITIONS[stageKey];
+  if (!pos) return false;
+  return role === normRoleName(pos.role);
+}
+
 function renderOrderStageAction(o) {
   if (o.stage === 'Completed') {
     return `<span class="badge badge-green">✓ Delivered (POD Complete)</span>`;
+  }
+  if (!canUserActOnOrderStage(o.stage)) {
+    const pos = ORDER_STAGE_POSITIONS[o.stage];
+    return `<span class="badge badge-yellow">⏳ Pending ${escapeHtml(pos ? pos.role : o.stage)}</span>`;
   }
   switch (o.stage) {
     case 'AccountCheck':
@@ -8796,6 +8884,9 @@ function renderLogisticsPage() {
 }
 
 function openLogisticsModal(orderId) {
+  if (!canUserActOnOrderStage('LogisticsRoute')) {
+    return showToast('Only Logistics or Admin can assign route & driver.', 'error');
+  }
   const o = state.saleOrders.find(x => x.id === orderId);
   let items = [];
   try { items = o ? JSON.parse(o.itemsJson || '[]') : []; } catch (e) {}
